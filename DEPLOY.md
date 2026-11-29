@@ -1,7 +1,7 @@
 # Colocar a Lumina online 24/7
 
 Este guia usa **uma VPS com Docker + Caddy (HTTPS automático) + SQLite em volume persistente**.
-O app foi feito para **um único processo longo** (worker de importação, rate limit em memória e SQLite local), então **não use Vercel/serverless** sem migrar o banco.
+O app foi feito para **um único processo longo** (worker de importação, rate limit em memória e SQLite local), então **não use Vercel, Cloudflare Pages/Workers ou outro serverless** sem migrar o banco. Cloudflare pode servir apenas como DNS/proxy na frente da VPS — não para hospedar a aplicação.
 
 Se você publicar por uma plataforma que faz build automático direto do GitHub: o build já funciona sem segredos (`npm run build` usa valores temporários só para compilar). Em **runtime**, porém, `ENCRYPTION_KEY`, `APP_SECRET`, `APP_URL` e um **volume persistente** continuam obrigatórios. Sem volume persistente o SQLite volta ao estado inicial a cada deploy.
 
@@ -20,6 +20,10 @@ Se você me passar o **IP da VPS, usuário SSH e acesso** (ou fizer as etapas ab
 - **Domínio** = o endereço do site, tipo `www.seusite.com.br` ou `lumina.duckdns.org`. Sem ele, o site abre só pelo IP e sem HTTPS.
 - **Credenciais externas** = os “logins de serviço” usados para trazer vídeos automaticamente: conta Google (Drive/YouTube) e conta Telegram. Sem elas, a plataforma continua funcionando com as aulas que já estão no banco; apenas a importação nova não funciona.
 - **E-mail/SMTP** = hoje o app não envia e-mail; não é necessário para publicar.
+
+### Se seu domínio estiver no Cloudflare
+
+Use o Cloudflare apenas para apontar o domínio para o IP da VPS. Deixe o registro `A` como **DNS only** (nuvem cinza) enquanto o Caddy emite o certificado; depois você pode ligar o proxy laranja com SSL em **Full (strict)**. Não tente rodar a Lumina em Cloudflare Pages/Workers: lá não existe disco persistente para o SQLite nem processo Node contínuo para o worker de importação.
 
 ---
 
