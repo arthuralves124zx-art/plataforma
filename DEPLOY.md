@@ -3,6 +3,8 @@
 Este guia usa **uma VPS com Docker + Caddy (HTTPS automático) + SQLite em volume persistente**.
 O app foi feito para **um único processo longo** (worker de importação, rate limit em memória e SQLite local), então **não use Vercel, Cloudflare Pages/Workers ou outro serverless** sem migrar o banco. Cloudflare pode servir apenas como DNS/proxy na frente da VPS — não para hospedar a aplicação.
 
+Se o cadastro na Oracle falhar, há o **[guia para Google Cloud Always Free](./DEPLOY-GCP.md)** (e2-micro, 1 GB RAM). Ele mantém SQLite persistente, mas é mais apertado que a Oracle ARM.
+
 Se você publicar por uma plataforma que faz build automático direto do GitHub: o build já funciona sem segredos (`npm run build` usa valores temporários só para compilar). Em **runtime**, porém, `ENCRYPTION_KEY`, `APP_SECRET`, `APP_URL` e um **volume persistente** continuam obrigatórios. Sem volume persistente o SQLite volta ao estado inicial a cada deploy.
 
 ## Antes de começar — o que é “VPS gratuita”

@@ -1,5 +1,5 @@
 (lumina_proxy) {
-	reverse_proxy app:3000 {
+	reverse_proxy {$UPSTREAM:app:3000} {
 		# Sobrescreve cabeçalhos fornecidos pelo cliente: o app usa X-Real-IP no rate limit.
 		header_up X-Real-IP {client_ip}
 		header_up X-Forwarded-For {client_ip}
