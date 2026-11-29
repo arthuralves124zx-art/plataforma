@@ -94,7 +94,7 @@ export function NotesOverview({ notes, subjects }: { notes: OverviewNote[]; subj
 
       {notes.length > 0 && (
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
+          <div className="relative w-full flex-1 sm:min-w-[220px] sm:max-w-sm">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" />
             <input
               value={search}
@@ -108,7 +108,7 @@ export function NotesOverview({ notes, subjects }: { notes: OverviewNote[]; subj
             value={subjectFilter}
             onChange={(event) => setSubjectFilter(event.target.value)}
             aria-label="Filtrar por matéria"
-            className="input w-auto min-w-[180px] cursor-pointer py-2.5"
+            className="input w-full cursor-pointer py-2.5 sm:w-auto sm:min-w-[180px]"
           >
             <option value="">Todas as matérias</option>
             {subjects.map((subject) => (

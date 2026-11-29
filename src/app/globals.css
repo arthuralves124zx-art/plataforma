@@ -122,3 +122,32 @@ input[type="range"]::-moz-range-thumb {
 video::-webkit-media-controls {
   display: none !important;
 }
+
+/* Mobile: evita zoom automático do iOS ao focar campos com fonte pequena. */
+@media (max-width: 640px) {
+  input:not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+.pb-mobile-nav {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .pb-mobile-nav {
+    padding-bottom: 4rem;
+  }
+}
+
+/* O player usa o mesmo container em Fullscreen API e no modo nativo do iOS. */
+.video-frame:fullscreen,
+.video-frame:-webkit-full-screen {
+  width: 100vw !important;
+  height: 100vh !important;
+  max-height: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}

@@ -120,7 +120,7 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
               <div className="mb-2 flex items-center justify-between text-[11px] text-ink-muted"><span>{completedCount} de {sources.length} aulas concluídas</span><span className="font-bold text-brand-200">{modulePercent}%</span></div>
               <ProgressBar value={modulePercent} tone={modulePercent === 100 ? "green" : "brand"} />
             </div>
-            <div className="max-h-[60vh] overflow-y-auto p-2">
+            <div className="max-h-[55vh] overflow-y-auto overscroll-contain p-2 sm:max-h-[60vh]">
               {sources.map((source, index) => (
                 <div key={source.id} className="border-b border-surface-border/50 pb-1 last:border-b-0">
                   <SiblingRow sibling={source} activeId={lesson.id} progress={moduleProgress.find((p) => p.lessonId === source.id)} number={String(index + 1).padStart(2, "0")} />

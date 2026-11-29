@@ -102,11 +102,14 @@ export function AppShell({ user, children }: { user: User; children: React.React
       <div className="flex min-w-0 flex-col">
         {/* Topbar */}
         <header className="sticky top-0 z-30 border-b border-surface-border/80 bg-canvas/85 backdrop-blur-xl">
-          <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-3 px-4 sm:px-6 lg:px-8">
-            <button className="btn-ghost h-10 w-10 p-0 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Abrir menu">
+          <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-3 px-3 sm:h-16 sm:px-6 lg:px-8">
+            <button className="btn-ghost h-10 w-10 shrink-0 p-0 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Abrir menu">
               <Menu className="h-5 w-5" />
             </button>
-            <div className="lg:hidden"><Logo compact /></div>
+            <div className="min-w-0 lg:hidden"><Logo compact /></div>
+            <Link href="/busca" className="btn-ghost ml-auto h-10 w-10 shrink-0 p-0 sm:hidden" aria-label="Buscar">
+              <Search className="h-5 w-5" />
+            </Link>
             <form
               className="relative ml-auto hidden w-full max-w-sm sm:block"
               onSubmit={(e) => {
@@ -123,7 +126,7 @@ export function AppShell({ user, children }: { user: User; children: React.React
               />
             </form>
             <DropdownMenu.Root>
-              <DropdownMenu.Trigger className="ml-auto flex items-center gap-2 rounded-xl border border-surface-border bg-surface/60 px-2.5 py-1.5 text-sm transition hover:border-brand-500/40 sm:ml-0">
+              <DropdownMenu.Trigger className="flex shrink-0 items-center gap-2 rounded-xl border border-surface-border bg-surface/60 px-2.5 py-1.5 text-sm transition hover:border-brand-500/40 sm:ml-0">
                 <span className="grid h-7 w-7 place-items-center rounded-lg bg-brand-gradient text-xs font-bold text-white">
                   {user.name.slice(0, 1).toUpperCase()}
                 </span>
@@ -152,19 +155,42 @@ export function AppShell({ user, children }: { user: User; children: React.React
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-16 pt-8 sm:px-6 lg:px-8">{children}</main>
+        <main className="pb-mobile-nav mx-auto w-full max-w-[1440px] flex-1 px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8">{children}</main>
 
-        <footer className="border-t border-surface-border/60 px-6 py-5 text-center text-xs text-ink-faint">
+        <footer className="border-t border-surface-border/60 px-6 pb-24 pt-5 text-center text-xs text-ink-faint lg:pb-5">
           Lumina · plataforma privada de estudos
         </footer>
       </div>
+
+      {/* Navegação inferior no mobile */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden" aria-label="Navegação principal">
+        <div className="mx-auto grid max-w-lg grid-cols-5">
+          {studentNav.map((item) => {
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  "flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[10px] font-medium transition",
+                  active ? "text-brand-200" : "text-ink-faint",
+                )}
+              >
+                <Icon className={cn("h-5 w-5", active && "text-brand-300")} />
+                <span className="max-w-full truncate">{item.label}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Mobile drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <button className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setMobileOpen(false)} aria-label="Fechar menu" />
-          <div className="relative h-full w-72 border-r border-surface-border bg-canvas p-5 shadow-2xl animate-fade-in">
-            <div className="mb-8 flex items-center justify-between"><Logo /><button onClick={() => setMobileOpen(false)} aria-label="Fechar"><X className="h-5 w-5 text-ink-muted" /></button></div>
+          <div className="relative h-full w-[min(85vw,20rem)] border-r border-surface-border bg-canvas p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl animate-fade-in">
+            <div className="mb-8 flex items-center justify-between"><Logo /><button onClick={() => setMobileOpen(false)} className="grid h-10 w-10 place-items-center" aria-label="Fechar"><X className="h-5 w-5 text-ink-muted" /></button></div>
             <nav className="space-y-1">
               <p className="eyebrow mb-3 px-3">Estudar</p>
               {studentNav.map(navLink)}

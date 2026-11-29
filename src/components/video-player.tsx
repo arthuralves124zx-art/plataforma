@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -29,6 +29,30 @@ export type PlayerLesson = {
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
+type WebkitVideo = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => void;
+  webkitDisplayingFullscreen?: boolean;
+  webkitSupportsPresentationMode?: (mode: string) => boolean;
+  webkitSetPresentationMode?: (mode: string) => void;
+  webkitPresentationMode?: string;
+};
+
+type WebkitDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
+type WebkitElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
+function isIOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -45,6 +69,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
   const [rate, setRate] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
   const [pictureInPicture, setPictureInPicture] = useState(false);
+  const [pipSupported, setPipSupported] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [menu, setMenu] = useState<"speed" | "quality" | null>(null);
   const [completed, setCompleted] = useState(Boolean(lesson.progress?.completed));
@@ -97,15 +122,54 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
-    const container = containerRef.current;
-    if (!container) return;
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await container.requestFullscreen().catch(() => setMessage("Tela cheia indisponível neste navegador."));
+    const container = containerRef.current as WebkitElement | null;
+    const video = videoRef.current as WebkitVideo | null;
+    if (!container || !video) return;
+    const doc = document as WebkitDocument;
+
+    if (video.webkitDisplayingFullscreen) {
+      video.webkitExitFullscreen?.();
+      return;
+    }
+    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+      await (document.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
+      return;
+    }
+    // No iPhone/iPad a Fullscreen API não funciona em elementos: só o vídeo entra em tela cheia.
+    if (isIOS() && typeof video.webkitEnterFullscreen === "function") {
+      try {
+        void video.play().catch(() => {});
+        video.webkitEnterFullscreen();
+        return;
+      } catch {
+        // Alguns navegadores exigem o vídeo carregado; tenta a API padrão abaixo.
+      }
+    }
+    try {
+      if (typeof container.requestFullscreen === "function") await container.requestFullscreen();
+      else if (typeof container.webkitRequestFullscreen === "function") await container.webkitRequestFullscreen();
+      else setMessage("Tela cheia indisponível neste navegador.");
+    } catch {
+      setMessage("Tela cheia indisponível neste navegador.");
+    }
   }, []);
 
   const togglePictureInPicture = useCallback(async () => {
-    const video = videoRef.current;
+    const video = videoRef.current as WebkitVideo | null;
     if (!video) return;
+    if (
+      typeof video.webkitSetPresentationMode === "function"
+      && video.webkitSupportsPresentationMode?.("picture-in-picture")
+    ) {
+      try {
+        const inPip = video.webkitPresentationMode === "picture-in-picture";
+        video.webkitSetPresentationMode(inPip ? "inline" : "picture-in-picture");
+        setPictureInPicture(!inPip);
+        return;
+      } catch {
+        // Mantém o fallback para a API padrão.
+      }
+    }
     if (document.pictureInPictureElement) {
       await document.exitPictureInPicture();
       return;
@@ -122,9 +186,34 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
   }, []);
 
   useEffect(() => {
-    const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener("fullscreenchange", onFs);
-    return () => document.removeEventListener("fullscreenchange", onFs);
+    const video = videoRef.current as WebkitVideo | null;
+    setPipSupported(Boolean(
+      document.pictureInPictureEnabled
+      || video?.webkitSupportsPresentationMode?.("picture-in-picture"),
+    ));
+  }, []);
+
+  useEffect(() => {
+    const doc = document as WebkitDocument;
+    const video = videoRef.current as WebkitVideo | null;
+    const update = () => {
+      setFullscreen(Boolean(
+        document.fullscreenElement
+        || doc.webkitFullscreenElement
+        || video?.webkitDisplayingFullscreen,
+      ));
+    };
+    document.addEventListener("fullscreenchange", update);
+    document.addEventListener("webkitfullscreenchange", update);
+    video?.addEventListener("webkitbeginfullscreen", update);
+    video?.addEventListener("webkitendfullscreen", update);
+    update();
+    return () => {
+      document.removeEventListener("fullscreenchange", update);
+      document.removeEventListener("webkitfullscreenchange", update);
+      video?.removeEventListener("webkitbeginfullscreen", update);
+      video?.removeEventListener("webkitendfullscreen", update);
+    };
   }, []);
 
   useEffect(() => {
@@ -159,12 +248,16 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
     };
     const onEnterPip = () => setPictureInPicture(true);
     const onLeavePip = () => setPictureInPicture(false);
+    const onWebkitPip = () => {
+      setPictureInPicture((video as WebkitVideo).webkitPresentationMode === "picture-in-picture");
+    };
     video.addEventListener("loadedmetadata", onLoaded);
     video.addEventListener("timeupdate", onTime);
     video.addEventListener("ended", onEnded);
     video.addEventListener("error", onError);
     video.addEventListener("enterpictureinpicture", onEnterPip);
     video.addEventListener("leavepictureinpicture", onLeavePip);
+    video.addEventListener("webkitpresentationmodechanged", onWebkitPip);
     video.addEventListener("play", () => setPlaying(true));
     video.addEventListener("pause", () => setPlaying(false));
     video.addEventListener("waiting", () => setLoading(true));
@@ -176,6 +269,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
       video.removeEventListener("error", onError);
       video.removeEventListener("enterpictureinpicture", onEnterPip);
       video.removeEventListener("leavepictureinpicture", onLeavePip);
+      video.removeEventListener("webkitpresentationmodechanged", onWebkitPip);
       void saveProgress(video.currentTime, true);
     };
   }, [lesson.id, lesson.progress?.positionSec, lesson.durationSec, saveProgress]);
@@ -217,11 +311,20 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
   const percent = duration ? Math.min(100, (currentTime / duration) * 100) : 0;
   const volumeIcon = muted || volume === 0 ? <VolumeX className="h-5 w-5" /> : volume < 0.5 ? <Volume1 className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />;
 
+  const seekFromPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const video = videoRef.current;
+    if (!video?.duration || rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    video.currentTime = ratio * video.duration;
+    setCurrentTime(video.currentTime);
+  };
+
   return (
     <div className="space-y-4">
       <div
         ref={containerRef}
-        className="group relative aspect-video w-full overflow-hidden rounded-2xl border border-surface-border bg-black shadow-[0_30px_80px_-40px_rgba(0,0,0,1)]"
+        className="video-frame group relative aspect-video w-full overflow-hidden rounded-2xl border border-surface-border bg-black shadow-[0_30px_80px_-40px_rgba(0,0,0,1)]"
         onMouseMove={() => { setControlsVisible(true); restartHideTimer(); }}
         onMouseLeave={() => { if (playing) setControlsVisible(false); }}
       >
@@ -267,10 +370,16 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
         {/* Controles */}
         <div className={cn("absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black via-black/70 to-transparent px-3 pb-3 pt-12 transition-opacity duration-300 sm:px-5 sm:pb-4", controlsVisible || !playing ? "opacity-100" : "pointer-events-none opacity-0")}>
           <div
-            className="group/bar relative mb-3 h-4 cursor-pointer"
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              if (videoRef.current?.duration) videoRef.current.currentTime = ((event.clientX - rect.left) / rect.width) * videoRef.current.duration;
+            className="group/bar relative mb-3 h-5 cursor-pointer touch-none"
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              seekFromPointer(event);
+            }}
+            onPointerMove={(event) => {
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) seekFromPointer(event);
+            }}
+            onPointerUp={(event) => {
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
             }}
             role="slider"
             aria-label="Progresso do vídeo"
@@ -280,19 +389,19 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
             <div className="absolute inset-x-0 top-1.5 h-1 rounded-full bg-white/25" />
             {duration > 0 && <div className="absolute left-0 top-1.5 h-1 rounded-full bg-white/35" style={{ width: `${Math.min(100, (buffered / duration) * 100)}%` }} />}
             <div className="absolute left-0 top-1.5 h-1 rounded-full bg-brand-gradient" style={{ width: `${percent}%` }} />
-            <div className="absolute top-0.5 h-3.5 w-3.5 -translate-x-1/2 rounded-full bg-white opacity-0 shadow transition group-hover/bar:opacity-100" style={{ left: `${percent}%` }} />
+            <div className="absolute top-0.5 h-3.5 w-3.5 -translate-x-1/2 rounded-full bg-white opacity-100 shadow" style={{ left: `${percent}%` }} />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <button onClick={togglePlay} className="grid h-9 w-9 place-items-center rounded-lg text-white transition hover:bg-white/15" aria-label={playing ? "Pausar" : "Reproduzir"}>
+            <button onClick={togglePlay} className="grid h-10 w-10 place-items-center rounded-lg text-white transition hover:bg-white/15 sm:h-9 sm:w-9" aria-label={playing ? "Pausar" : "Reproduzir"}>
               {playing ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current" />}
             </button>
-            <button onClick={() => seek(-10)} className="hidden h-9 w-9 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 sm:grid" aria-label="Voltar 10 segundos"><Rewind className="h-4 w-4" /></button>
-            <button onClick={() => seek(10)} className="hidden h-9 w-9 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 sm:grid" aria-label="Avançar 10 segundos"><FastForward className="h-4 w-4" /></button>
+            <button onClick={() => seek(-10)} className="grid h-10 w-10 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 sm:h-9 sm:w-9" aria-label="Voltar 10 segundos"><Rewind className="h-4 w-4" /></button>
+            <button onClick={() => seek(10)} className="grid h-10 w-10 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 sm:h-9 sm:w-9" aria-label="Avançar 10 segundos"><FastForward className="h-4 w-4" /></button>
 
             <div className="group/vol flex items-center gap-2">
-              <button onClick={() => setMuted((v) => !v)} className="grid h-9 w-9 place-items-center rounded-lg text-white/85 transition hover:bg-white/15" aria-label="Mudo">{volumeIcon}</button>
-              <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => { const value = Number(e.target.value); setVolume(value); setMuted(value === 0); if (videoRef.current) { videoRef.current.volume = value; videoRef.current.muted = value === 0; } }} className="w-16 opacity-0 transition group-hover/vol:opacity-100 sm:w-20 sm:opacity-100" aria-label="Volume" />
+              <button onClick={() => setMuted((v) => !v)} className="grid h-10 w-10 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 sm:h-9 sm:w-9" aria-label="Mudo">{volumeIcon}</button>
+              <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => { const value = Number(e.target.value); setVolume(value); setMuted(value === 0); if (videoRef.current) { videoRef.current.volume = value; videoRef.current.muted = value === 0; } }} className="w-12 opacity-100 sm:w-20" aria-label="Volume" />
             </div>
 
             <span className="ml-1 font-mono text-[11px] tabular-nums text-white/80 sm:text-xs">{formatTime(currentTime)} <span className="text-white/40">/ {formatTime(duration)}</span></span>
@@ -300,7 +409,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
             <div className="ml-auto flex items-center gap-1">
               {saving && <span className="mr-2 hidden items-center gap-1 text-[10px] text-white/50 sm:flex"><Loader2 className="h-3 w-3 animate-spin" /> salvando</span>}
               <div className="relative">
-                <button onClick={() => setMenu(menu === "speed" ? null : "speed")} className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white/85 transition hover:bg-white/15" aria-label="Velocidade">
+                <button onClick={() => setMenu(menu === "speed" ? null : "speed")} className="flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white/85 transition hover:bg-white/15 sm:h-9" aria-label="Velocidade">
                   <Gauge className="h-4 w-4" /> <span className="hidden sm:inline">{rate}x</span>
                 </button>
                 {menu === "speed" && (
@@ -315,7 +424,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
                 )}
               </div>
               <div className="relative">
-                <button onClick={() => setMenu(menu === "quality" ? null : "quality")} className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white/85 transition hover:bg-white/15" aria-label="Qualidade">
+                <button onClick={() => setMenu(menu === "quality" ? null : "quality")} className="flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white/85 transition hover:bg-white/15 sm:h-9" aria-label="Qualidade">
                   <Settings2 className="h-4 w-4" /> <span className="hidden sm:inline">Qualidade</span>
                 </button>
                 {menu === "quality" && (
@@ -325,10 +434,12 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
                   </div>
                 )}
               </div>
-              <button onClick={() => void togglePictureInPicture()} className={cn("grid h-9 w-9 place-items-center rounded-lg transition hover:bg-white/15", pictureInPicture ? "text-brand-300" : "text-white/85")} aria-label={pictureInPicture ? "Sair do Picture-in-Picture" : "Assistir em Picture-in-Picture"} title="Picture-in-Picture (continue assistindo enquanto anota)">
-                <PictureInPicture2 className="h-4 w-4" />
-              </button>
-              <button onClick={() => void toggleFullscreen()} className="grid h-9 w-9 place-items-center rounded-lg text-white/85 transition hover:bg-white/15" aria-label="Tela cheia">
+              {pipSupported && (
+                <button onClick={() => void togglePictureInPicture()} className={cn("grid h-10 w-10 place-items-center rounded-lg transition hover:bg-white/15 sm:h-9 sm:w-9", pictureInPicture ? "text-brand-300" : "text-white/85")} aria-label={pictureInPicture ? "Sair do Picture-in-Picture" : "Assistir em Picture-in-Picture"} title="Picture-in-Picture (continue assistindo enquanto anota)">
+                  <PictureInPicture2 className="h-4 w-4" />
+                </button>
+              )}
+              <button onClick={() => void toggleFullscreen()} className="grid h-10 w-10 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 sm:h-9 sm:w-9" aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"}>
                 {fullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
               </button>
             </div>
@@ -346,6 +457,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
           lessonTitle={lesson.title}
           getCurrentTime={() => videoRef.current?.currentTime ?? currentTime}
           pictureInPicture={pictureInPicture}
+          pictureInPictureSupported={pipSupported}
           onTogglePictureInPicture={() => void togglePictureInPicture()}
         />
         {lesson.nextLessonId ? (

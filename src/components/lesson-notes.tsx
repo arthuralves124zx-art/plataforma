@@ -30,12 +30,14 @@ export function LessonNotes({
   lessonTitle,
   getCurrentTime,
   pictureInPicture,
+  pictureInPictureSupported,
   onTogglePictureInPicture,
 }: {
   lessonId: string;
   lessonTitle: string;
   getCurrentTime?: () => number;
   pictureInPicture?: boolean;
+  pictureInPictureSupported?: boolean;
   onTogglePictureInPicture?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -299,10 +301,10 @@ export function LessonNotes({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm" />
         <Dialog.Content className={cn(
-          "fixed z-50 flex flex-col overflow-hidden border border-surface-border bg-[#12141c] shadow-[0_40px_120px_-30px_rgba(0,0,0,1)] transition-all duration-200 focus:outline-none",
+          "fixed z-50 flex flex-col overflow-hidden border border-surface-border bg-[#12141c] pb-[env(safe-area-inset-bottom)] shadow-[0_40px_120px_-30px_rgba(0,0,0,1)] transition-all duration-200 focus:outline-none",
           expanded
-            ? "inset-0 h-screen w-screen rounded-none"
-            : "left-1/2 top-1/2 max-h-[92vh] w-[min(96vw,1060px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl",
+            ? "inset-0 h-[100dvh] w-screen rounded-none"
+            : "left-1/2 top-1/2 max-h-[92dvh] w-[min(96vw,1060px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl",
         )}>
           <div className="flex items-start justify-between gap-4 border-b border-surface-border px-5 py-4 sm:px-6">
             <div className="min-w-0">
@@ -312,13 +314,13 @@ export function LessonNotes({
               </Dialog.Description>
             </div>
             <div className="flex shrink-0 gap-2">
-              {onTogglePictureInPicture && (
+              {onTogglePictureInPicture && pictureInPictureSupported !== false && (
                 <button
                   onClick={onTogglePictureInPicture}
                   aria-label={pictureInPicture ? "Sair do Picture-in-Picture" : "Assistir em Picture-in-Picture"}
                   title={pictureInPicture ? "Voltar ao player" : "Continuar assistindo em uma janela flutuante"}
                   className={cn(
-                    "flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition",
+                    "flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition sm:h-9",
                     pictureInPicture
                       ? "border-brand-400 bg-brand-500/15 text-brand-200"
                       : "border-surface-border bg-surface/70 text-ink-muted hover:border-brand-500/40 hover:text-ink",
@@ -330,13 +332,13 @@ export function LessonNotes({
               )}
               <button
                 onClick={() => setExpanded((value) => !value)}
-                className="btn-ghost h-9 w-9 p-0"
+                className="btn-ghost h-10 w-10 p-0 sm:h-9 sm:w-9"
                 aria-label={expanded ? "Reduzir anotações" : "Expandir anotações para tela inteira"}
               >
                 {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
               <Dialog.Close asChild>
-                <button className="btn-ghost h-9 w-9 p-0" aria-label="Fechar anotações"><X className="h-4 w-4" /></button>
+                <button className="btn-ghost h-10 w-10 p-0 sm:h-9 sm:w-9" aria-label="Fechar anotações"><X className="h-4 w-4" /></button>
               </Dialog.Close>
             </div>
           </div>
