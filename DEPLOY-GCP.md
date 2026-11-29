@@ -1,5 +1,7 @@
 # Publicar na Google Cloud (Always Free)
 
+> Alternativas: **[Oracle ARM Always Free](./DEPLOY.md)** (2 OCPUs/12 GB) e **[AWS](./DEPLOY-AWS.md)** (t3.micro, 6 meses de créditos no plano novo).
+
 Guia para o **e2-micro sempre gratuito** (0,25 vCPU / 1 GB RAM) em regiões dos EUA. O Google pede cartão, mas o uso dentro dos limites abaixo não é cobrado.
 
 > A Lumina precisa de **um processo contínuo** e de SQLite em disco persistente. Isso funciona aqui. Cloudflare Pages/Workers não funcionariam sem reescrita.
