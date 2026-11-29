@@ -53,7 +53,11 @@ sudo -u "$APP_USER" -H bash -c "
   npm ci
   set -a; . ./.env.production; set +a
   npx prisma db push --skip-generate
-  NODE_OPTIONS=--max-old-space-size=$BUILD_HEAP npm run build
+  if [ "${SKIP_BUILD:-0}" = "1" ]; then
+    echo \"Build ignorado: usando .next enviado para a VM\"
+  else
+    NODE_OPTIONS=--max-old-space-size=$BUILD_HEAP npm run build
+  fi
 "
 
 echo "==> Serviço systemd"
