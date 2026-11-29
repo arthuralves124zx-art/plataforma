@@ -9,11 +9,29 @@ Se você publicar por uma plataforma que faz build automático direto do GitHub:
 
 Não existe VPS gratuita séria sem verificação de identidade/cartão. As opções reais mais usadas são:
 
-- **Oracle Cloud Always Free (ARM, Ubuntu 24.04)** — recomendada: 4 vCPU/24 GB no tier Always Free, sem cobrança enquanto respeitar os limites. Exige cadastro e cartão para verificação.
+- **Oracle Cloud Always Free (ARM, Ubuntu 24.04)** — recomendada: **2 OCPUs ARM e 12 GB de RAM** (limite atual do Always Free), sem cobrança enquanto respeitar os limites. Exige cadastro e cartão para verificação.
 - **Google Cloud e2-micro (região elegível)** — gratuito sempre dentro do limite; também exige cartão para cadastro.
 - **DuckDNS + domínio gratuito** — se você não quiser comprar domínio, dá para usar `seudominio.duckdns.org` apontando para o IP da VPS. O Caddy emite HTTPS para esse domínio normalmente.
 
 Se você me passar o **IP da VPS, usuário SSH e acesso** (ou fizer as etapas abaixo e me mandar o output), eu consigo executar a instalação e a validação remotely. **Não cole senhas ou chaves no chat** — preencha os arquivos diretamente no servidor.
+
+## 0. Criar a conta Oracle Cloud (se ainda não tem)
+
+1. Acesse **https://www.oracle.com/cloud/free/** e clique em **Start for free**.
+2. Use um e-mail válido, aceite os termos e preencha nome/telefone/endereço. O telefone é usado para verificação por SMS.
+3. Informe um **cartão de crédito** apenas para verificação de identidade. Enquanto você ficar dentro do Always Free não há cobrança; pode aparecer uma autorização temporária, que é estornada.
+4. **Escolha a home region com cuidado:** ela não pode ser mudada depois, e os recursos gratuitos só podem ser criados nela. São Paulo (`sa-saopaulo-1`) dá menos latência no Brasil; Ashburn/Phoenix costumam ter mais capacidade livre. Não há região que garanta disponibilidade sempre.
+5. Após confirmar o e-mail, entre em **https://cloud.oracle.com** e aceite os termos do console.
+
+Depois crie a máquina:
+
+6. Menu **☰ → Compute → Instances → Create instance**.
+7. Nome: `lumina`. Imagem: **Ubuntu 24.04** (selo *Always Free eligible*).
+8. Shape: **VM.Standard.A1.Flex** com **2 OCPUs e 12 GB** de memória (limite gratuito atual). Disco de boot: 50 GB basta.
+9. Em **SSH keys**, gere uma chave localmente (`ssh-keygen -t ed25519 -C lumina-vps`) e cole só a **chave pública** (`.pub`), ou deixe a Oracle gerar e baixe a privada. **Nunca cole a chave privada no chat.**
+10. Clique em **Create**. Se aparecer `Out of host capacity`, é falta de capacidade gratuita na região: tente em outros horários ou dias. Isso é comum.
+
+Depois de criada, anote o **IP público** e libere as portas 80/443 na **Security List** da VCN (além do `ufw` da etapa 1). Aí volte para o passo 2 deste guia.
 
 ### Dúvidas do questionário anterior, em linguagem simples
 
