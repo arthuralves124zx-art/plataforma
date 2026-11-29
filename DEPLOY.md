@@ -46,7 +46,7 @@ No seu computador (uma única vez, depois de criar o repositório vazio no GitHu
 
 ```powershell
 cd C:\Users\arthur\Desktop\PROJ
-git remote add origin https://github.com/SEU_USUARIO/lumina.git
+git remote add origin https://github.com/arthuralves124zx-art/plataforma.git
 git push -u origin main
 ```
 
@@ -59,7 +59,7 @@ sudo apt install -y git
 sudo mkdir -p /opt/lumina
 sudo chown $USER:$USER /opt/lumina
 cd /opt/lumina
-git clone https://github.com/SEU_USUARIO/lumina.git .
+git clone https://github.com/arthuralves124zx-art/plataforma.git .
 chmod +x docker-entrypoint.sh
 ```
 
