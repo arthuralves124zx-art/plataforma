@@ -63,6 +63,8 @@ git clone https://github.com/arthuralves124zx-art/plataforma.git .
 chmod +x docker-entrypoint.sh
 ```
 
+Como o repositório é **privado**, o clone na VPS vai pedir autenticação. Use um **Personal Access Token** com acesso de leitura ao repositório, digitado no próprio servidor quando o Git perguntar a senha — nunca cole o token no chat. Outra opção é gerar uma **deploy key** SSH na VPS e adicioná-la em *Settings → Deploy keys* do GitHub (marque como somente leitura).
+
 Para atualizações futuras: `cd /opt/lumina && git pull && docker compose up -d --build`.
 O `git pull` **não** apaga `.env.production`, `data/` nem o banco — eles ficam fora do Git.
 
