@@ -77,7 +77,7 @@ cd /opt/lumina
 git clone git@github.com:arthuralves124zx-art/plataforma.git .
 chmod +x docker-entrypoint.sh scripts/build.mjs
 npm ci
-NODE_OPTIONS=--max-old-space-size=768 npm run build
+NODE_OPTIONS=--max-old-space-size=1536 npm run build
 ```
 
 ## 5. Configurar ambiente e banco
@@ -194,7 +194,7 @@ Backups ficam em `/opt/lumina/data/backups/` com retenção de 14 dias. Guarde u
 ```bash
 cd /opt/lumina
 git pull
-NODE_OPTIONS=--max-old-space-size=768 npm run build
+NODE_OPTIONS=--max-old-space-size=1536 npm run build
 sudo systemctl restart lumina
 ```
 

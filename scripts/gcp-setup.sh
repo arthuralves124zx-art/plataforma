@@ -6,6 +6,9 @@ set -euo pipefail
 DOMAIN="${1:-}"
 APP_USER="${APP_USER:-lumina}"
 APP_DIR="${APP_DIR:-/opt/lumina}"
+# Build do Next.js estoura 768 MB na etapa de type-check em máquinas de 1 GB;
+# com swap ativo, 1536 MB funciona. Sobrescreva com BUILD_HEAP se precisar.
+BUILD_HEAP="${BUILD_HEAP:-1536}"
 
 if [[ -z "$DOMAIN" ]]; then
   echo "Uso: sudo bash scripts/gcp-setup.sh seu-dominio.com"
@@ -50,7 +53,7 @@ sudo -u "$APP_USER" -H bash -c "
   npm ci
   set -a; . ./.env.production; set +a
   npx prisma db push --skip-generate
-  NODE_OPTIONS=--max-old-space-size=768 npm run build
+  NODE_OPTIONS=--max-old-space-size=$BUILD_HEAP npm run build
 "
 
 echo "==> Serviço systemd"

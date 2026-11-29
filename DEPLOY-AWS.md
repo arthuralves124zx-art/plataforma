@@ -96,6 +96,6 @@ Para atualizar:
 cd /opt/lumina
 node scripts/backup-db.mjs
 git pull
-NODE_OPTIONS=--max-old-space-size=768 npm run build
+NODE_OPTIONS=--max-old-space-size=1536 npm run build
 sudo systemctl restart lumina
 ```
