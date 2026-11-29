@@ -1,0 +1,44 @@
+services:
+  app:
+    build:
+      context: .
+      args:
+        BUILD_ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+        BUILD_APP_SECRET: ${APP_SECRET}
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: file:/data/db/lumina.db
+      STORAGE_DIR: /data/storage/videos
+      CACHE_DIR: /data/storage/cache
+      TELEGRAM_TEMP_DIR: /data/storage/telegram
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy/data:/data
+      - ./data/caddy/config:/config
+    depends_on:
+      - app

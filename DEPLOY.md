@@ -1,0 +1,201 @@
+# Colocar a Lumina online 24/7
+
+Este guia usa **uma VPS com Docker + Caddy (HTTPS automático) + SQLite em volume persistente**.
+O app foi feito para **um único processo longo** (worker de importação, rate limit em memória e SQLite local), então **não use Vercel/serverless** sem migrar o banco.
+
+## Antes de começar — o que é “VPS gratuita”
+
+Não existe VPS gratuita séria sem verificação de identidade/cartão. As opções reais mais usadas são:
+
+- **Oracle Cloud Always Free (ARM, Ubuntu 24.04)** — recomendada: 4 vCPU/24 GB no tier Always Free, sem cobrança enquanto respeitar os limites. Exige cadastro e cartão para verificação.
+- **Google Cloud e2-micro (região elegível)** — gratuito sempre dentro do limite; também exige cartão para cadastro.
+- **DuckDNS + domínio gratuito** — se você não quiser comprar domínio, dá para usar `seudominio.duckdns.org` apontando para o IP da VPS. O Caddy emite HTTPS para esse domínio normalmente.
+
+Se você me passar o **IP da VPS, usuário SSH e acesso** (ou fizer as etapas abaixo e me mandar o output), eu consigo executar a instalação e a validação remotely. **Não cole senhas ou chaves no chat** — preencha os arquivos diretamente no servidor.
+
+### Dúvidas do questionário anterior, em linguagem simples
+
+- **Domínio** = o endereço do site, tipo `www.seusite.com.br` ou `lumina.duckdns.org`. Sem ele, o site abre só pelo IP e sem HTTPS.
+- **Credenciais externas** = os “logins de serviço” usados para trazer vídeos automaticamente: conta Google (Drive/YouTube) e conta Telegram. Sem elas, a plataforma continua funcionando com as aulas que já estão no banco; apenas a importação nova não funciona.
+- **E-mail/SMTP** = hoje o app não envia e-mail; não é necessário para publicar.
+
+---
+
+## 1. Preparar a VPS
+
+ Na VPS (Ubuntu 24.04):
+
+```bash
+sudo apt update && sudo apt upgrade -y
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER
+newgrp docker
+sudo ufw allow OpenSSH
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+```
+
+> Na Oracle Cloud, libere as portas 80/443 também na **Security List** da subnet (além do `ufw`).
+
+## 2. Enviar o projeto para a VPS via GitHub
+
+O `.gitignore` já impede que `.env`, banco, backups e cache subam. O repositório pode ser **público**: não há segredos nele.
+
+No seu computador (uma única vez, depois de criar o repositório vazio no GitHub):
+
+```powershell
+cd C:\Users\arthur\Desktop\PROJ
+git remote add origin https://github.com/SEU_USUARIO/lumina.git
+git push -u origin main
+```
+
+Se o GitHub pedir login, use **GitHub Desktop** (login pelo navegador) ou um **Personal Access Token** digitado no prompt do Windows — nunca cole senha/token no chat.
+
+Na VPS:
+
+```bash
+sudo apt install -y git
+sudo mkdir -p /opt/lumina
+sudo chown $USER:$USER /opt/lumina
+cd /opt/lumina
+git clone https://github.com/SEU_USUARIO/lumina.git .
+chmod +x docker-entrypoint.sh
+```
+
+Para atualizações futuras: `cd /opt/lumina && git pull && docker compose up -d --build`.
+O `git pull` **não** apaga `.env.production`, `data/` nem o banco — eles ficam fora do Git.
+
+## 3. Configurar secrets e domínio
+
+```bash
+cd /opt/lumina
+cp .env.production.example .env.production
+nano .env.production
+```
+
+Preencha:
+
+- `APP_URL` e `DOMAIN` com o domínio que aponta para o IP da VPS (ex.: `lumina.seudominio.com`).
+- `ENCRYPTION_KEY` e `APP_SECRET` com valores **novos**, gerados assim:
+
+```bash
+openssl rand -hex 32   # execute duas vezes: uma para cada chave
+```
+
+- Se ainda não tiver domínio, use `DOMAIN=:80` e `APP_URL=http://SEU_IP` temporariamente. Depois troque para o domínio; o Caddy emitirá HTTPS sozinho.
+
+## 4. Banco de dados
+
+Você tem duas opções:
+
+**A) Aproveitar o banco atual (catálogo, alunos e anotações já existentes).**
+Copie `prisma/dev.db` do seu computador para `/opt/lumina/data/db/lumina.db` na VPS antes de subir o Docker:
+
+```powershell
+scp C:\Users\arthur\Desktop\PROJ\prisma\dev.db ubuntu@SEU_IP:/tmp/lumina.db
+```
+
+```bash
+mkdir -p /opt/lumina/data/db
+cp /tmp/lumina.db /opt/lumina/data/db/lumina.db
+```
+
+**B) Começar limpo.** Não copie nada; o entrypoint cria o schema vazio no primeiro boot. Depois rode o seed e crie o admin (passo 6).
+
+## 5. Subir
+
+As chaves precisam estar disponíveis também no **build** (o Next.js valida secrets ao gerar as páginas). Carregue o `.env.production` no shell antes do compose:
+
+```bash
+cd /opt/lumina
+set -a; . ./.env.production; set +a
+docker compose up -d --build
+docker compose ps
+docker compose logs -f app
+```
+
+Repita esse carregamento sempre que rodar `docker compose up -d --build`; os comandos `docker compose exec` já usam as variáveis dentro do container.
+
+O endpoint público de saúde deve responder:
+
+```bash
+curl https://lumina.seudominio.com/api/health
+# {"ok":true}
+```
+
+Acesse `https://lumina.seudominio.com/login`.
+
+## 6. Primeiro acesso (somente se começou limpo)
+
+```bash
+cd /opt/lumina
+docker compose exec -T app npm run db:seed
+docker compose exec -T app env ADMIN_EMAIL=voce@exemplo.com ADMIN_PASSWORD='UmaSenhaBemForte123' npm run admin:create
+```
+
+Depois entre no painel administrativo e configure Telegram/Google Drive se quiser importar aulas.
+
+## 7. Backup automático do SQLite
+
+Crie o cron na VPS (o script usa `VACUUM INTO`, seguro com o app rodando):
+
+```bash
+crontab -e
+```
+
+Adicione (ajuste o caminho se não for `/opt/lumina`):
+
+```cron
+0 3 * * * cd /opt/lumina && docker compose exec -T app node scripts/backup-db.mjs >> /var/log/lumina-backup.log 2>&1
+```
+
+Os backups ficam em `/opt/lumina/data/backups/` com retenção de 14 dias (`BACKUP_KEEP_DAYS`).
+**Importante:** esses backups contêm hashes de senha e credenciais cifradas. Guarde uma cópia fora da VPS (outro servidor, Google Drive, S3 etc.).
+
+Restaurar:
+
+```bash
+cd /opt/lumina
+docker compose stop app
+cp data/backups/lumina-AAAA-MM-DD...db data/db/lumina.db
+docker compose start app
+```
+
+## 8. Atualizações e rotina
+
+```bash
+cd /opt/lumina
+git pull
+set -a; . ./.env.production; set +a
+docker compose up -d --build
+docker compose logs -f app caddy
+```
+
+Antes de atualizar, rode um backup manual:
+
+```bash
+docker compose exec -T app node scripts/backup-db.mjs
+```
+
+## 9. O que foi reforçado antes da publicação
+
+- Painel `/admin*` agora retorna 404 para qualquer aluno (antes vazava e-mails e configurações).
+- Login exige token CSRF obtido antes do POST; `Origin` cross-site e bodies que não sejam JSON são rejeitados; logout também exige CSRF.
+- Rate limit de login por IP, por identificador e global, sem confiar em `X-Forwarded-For` enviado pelo cliente (o Caddy sobrescreve `X-Real-IP`).
+- Cookies `Secure` quando `APP_URL` começa com `https://`; HSTS, CSP e headers de isolamento em produção.
+- Senhas com parâmetros Argon2 explícitos e hash dummy de mesmo custo (sem timing oracle).
+- Troca de senha e desativação de alunos revogam sessões; cache de streaming respeita `STREAM_CACHE_MB`.
+- Segredos dev-only não são aceitos fora de dev/test; `.env.production`, `backups/` e `*.bak` estão no `.gitignore`.
+
+## 10. O que eu preciso de você
+
+1. **GitHub:** crie o repositório vazio e me passe só a URL pública (se já estiver logado no GitHub neste computador, eu faço o push).
+2. **VM:** IP + usuário SSH (e chave/senha preenchidas por você no servidor, não no chat).
+3. **Domínio:** um domínio próprio ou subdomínio DuckDNS apontando para o IP (registro A).
+4. **Banco:** quer subir com o banco atual ou começar limpo?
+5. **Admin:** e-mail e senha forte para a conta administradora (se começar limpo).
+6. **Integrações:** quer que eu configure Drive/Telegram depois? Se sim, você precisa fazer o login OAuth/QR no painel (eu não tenho essas contas).
+7. **Firewall/Security List:** portas 80 e 443 liberadas na VPS e no provedor.
+
+Com esses itens, eu consigo finalizar a publicação e testar o site online.

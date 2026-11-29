@@ -1,0 +1,17 @@
+node_modules
+.next
+.git
+.gitignore
+.env
+.env.*
+!.env.production.example
+backups
+data
+storage
+test-storage
+coverage
+*.bak
+*.log
+tsconfig.tsbuildinfo
+Dockerfile
+docker-compose.yml

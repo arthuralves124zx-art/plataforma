@@ -1,0 +1,261 @@
+// Lumina â€” schema de dados.
+// SQLite e usado como padrao de desenvolvimento (ambiente sem Docker/Postgres).
+// O schema usa apenas recursos compatÃ­veis com PostgreSQL: trocar `provider` e
+// executar `prisma migrate dev` e suficiente para producao. Veja o README.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String           @id @default(cuid())
+  name         String
+  email        String           @unique
+  passwordHash String
+  role         String           @default("STUDENT")
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  sessions     Session[]
+  progress     LessonProgress[]
+  activities   WatchActivity[]
+  notes        LessonNote[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Subject {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String   @default("")
+  icon        String   @default("Atom")
+  accent      String   @default("#8b7cff")
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  modules     Module[]
+  topics      TelegramTopic[]
+
+  @@index([sortOrder])
+}
+
+model Module {
+  id          String   @id @default(cuid())
+  subjectId   String
+  name        String
+  slug        String
+  description String   @default("")
+  icon        String   @default("Layers")
+  accent      String   @default("#8b7cff")
+  front       String   @default("F1") // "F1" | "F2" | "F3" â€” frente didÃ¡tica do mÃ³dulo
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  subject     Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  lessons     Lesson[]
+  files       ModuleFile[]
+  topics      TelegramTopic[]
+
+  @@unique([subjectId, slug])
+  @@index([subjectId, front, sortOrder])
+}
+
+model Lesson {
+  id                String          @id @default(cuid())
+  moduleId          String
+  title             String
+  description       String          @default("")
+  position          Int             @default(0)
+  durationSec       Int?
+  sizeBytes         BigInt?
+  mimeType          String?
+  thumbnail         String?
+  storageBackend    String          @default("drive") // "drive" | "local"
+  storageKey        String?
+  driveFileId       String?
+  telegramMessageId Int?
+  importStatus      String          @default("ready") // "ready" | "pending" | "importing" | "failed"
+  parentLessonId    String?         // exemplo: aula fonte Ã  qual pertence
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  module            Module          @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  parent            Lesson?         @relation("LessonExamples", fields: [parentLessonId], references: [id], onDelete: SetNull)
+  examples          Lesson[]        @relation("LessonExamples")
+  progress          LessonProgress[]
+  activities        WatchActivity[]
+  importItems       ImportItem[]
+  notes             LessonNote[]
+
+  @@unique([moduleId, telegramMessageId])
+  @@index([moduleId, position])
+  @@index([importStatus])
+  @@index([parentLessonId])
+}
+
+/// PDF de apoio importado do Telegram e exibido no fim do mÃ³dulo.
+model ModuleFile {
+  id               String      @id @default(cuid())
+  moduleId         String
+  telegramMessageId Int
+  title            String      // tema/subtema da legenda (ex.: "Ã‚NGULOS E CONCEITOS INICIAIS")
+  label            String      // tipo original (ex.: "MATERIAL (APROFUNDAMENTO I)")
+  category         String      @default("material") // material | exercises | deepening
+  fileName         String
+  position         Int         @default(0)
+  sizeBytes        BigInt?
+  mimeType         String      @default("application/pdf")
+  storageBackend   String      @default("drive") // "drive" | "local"
+  storageKey       String?
+  driveFileId      String?
+  importStatus     String      @default("ready") // "ready" | "pending" | "importing" | "failed"
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  module           Module      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  importItems      ImportItem[]
+
+  @@unique([moduleId, telegramMessageId])
+  @@index([moduleId, category, position])
+}
+
+model LessonProgress {
+  id             String   @id @default(cuid())
+  userId         String
+  lessonId       String
+  positionSec    Float    @default(0)
+  percent        Float    @default(0)
+  completed      Boolean  @default(false)
+  completedAt    DateTime?
+  lastAccessedAt DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson         Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, lessonId])
+  @@index([userId, lastAccessedAt])
+}
+
+model WatchActivity {
+  id         String   @id @default(cuid())
+  userId     String
+  lessonId   String
+  positionSec Float   @default(0)
+  watchedAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson     Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@index([userId, watchedAt])
+}
+
+/// Anotações privadas do aluno sobre uma aula: texto e/ou desenho (PNG em data URL).
+model LessonNote {
+  id          String   @id @default(cuid())
+  userId      String
+  lessonId    String
+  content     String   @default("")
+  drawing     String?
+  positionSec Float?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson      Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@index([userId, lessonId, createdAt])
+}
+
+model Credential {
+  id        String   @id @default(cuid())
+  provider  String // "telegram" | "google"
+  key       String // "api_id", "api_hash", "session", "oauth_tokens", ...
+  value     String // AES-256-GCM ciphertext
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@unique([provider, key])
+}
+
+model TelegramTopic {
+  id             String      @id @default(cuid())
+  name           String
+  groupId        String
+  groupTitle     String      @default("")
+  topicId        String?
+  topicTitle     String      @default("")
+  link           String
+  subjectId      String
+  moduleId       String
+  autoImport     Boolean     @default(false)
+  status         String      @default("configured") // configured | verified | error
+  errorMessage   String?
+  lastCheckedAt  DateTime?
+  lastImportedAt DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  subject        Subject     @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  module         Module      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  jobs           ImportJob[]
+
+  @@index([subjectId])
+  @@index([moduleId])
+}
+
+model ImportJob {
+  id            String       @id @default(cuid())
+  telegramTopicId String?
+  label         String
+  kind          String       @default("video") // video | pdf
+  status        String       @default("queued") // queued | running | completed | failed | cancelled
+  phase         String       @default("waiting") // waiting | scanning | downloading | uploading | finishing
+  total         Int          @default(0)
+  processed     Int          @default(0)
+  failed        Int          @default(0)
+  currentItem   String       @default("")
+  error         String?
+  attempts      Int          @default(0)
+  forceRedownload Boolean     @default(false)
+  cancelRequested Boolean     @default(false)
+  createdAt     DateTime     @default(now())
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  topic         TelegramTopic? @relation(fields: [telegramTopicId], references: [id], onDelete: SetNull)
+  items         ImportItem[]
+
+  @@index([status, createdAt])
+  @@index([telegramTopicId])
+}
+
+model ImportItem {
+  id               String    @id @default(cuid())
+  jobId            String
+  lessonId         String?
+  moduleFileId     String?
+  sourceMessageId  Int
+  fileName         String
+  sizeBytes        BigInt?
+  status           String    @default("pending") // pending | downloading | uploading | done | failed | skipped | cancelled
+  error            String?
+  attempts         Int       @default(0)
+  driveFileId      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  job              ImportJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  lesson           Lesson?    @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  moduleFile       ModuleFile? @relation(fields: [moduleFileId], references: [id], onDelete: SetNull)
+
+  @@unique([jobId, sourceMessageId])
+  @@index([status])
+  @@index([moduleFileId])
+}

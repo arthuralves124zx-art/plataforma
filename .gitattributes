@@ -1,0 +1,8 @@
+# Mantém os arquivos com LF em qualquer sistema — essencial para scripts .sh no Linux.
+* text=auto eol=lf
+*.sh text eol=lf
+*.db binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.mp4 binary
