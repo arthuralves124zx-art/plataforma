@@ -4,6 +4,8 @@ Guia para o **e2-micro sempre gratuito** (0,25 vCPU / 1 GB RAM) em regiões dos 
 
 > A Lumina precisa de **um processo contínuo** e de SQLite em disco persistente. Isso funciona aqui. Cloudflare Pages/Workers não funcionariam sem reescrita.
 
+**Atalho:** depois de clonar o repositório e preencher `.env.production`, rode `sudo bash scripts/gcp-setup.sh seu-dominio.com`. O script faz swap, instala Node/Caddy, compila, cria o serviço systemd, configura HTTPS e o backup diário. As etapas 3 a 8 abaixo são o equivalente manual.
+
 ## 0. Criar a conta
 
 1. Acesse **https://cloud.google.com/free** → **Começar gratuitamente**.
