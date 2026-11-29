@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { encryptionKey } from "./env";
+import { getEncryptionKey } from "./env";
 
 export function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -23,7 +23,7 @@ export function safeEqual(a: string, b: string): boolean {
 /** Cifra simétrica autenticada para credenciais em repouso. */
 export function encrypt(plain: string): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey, iv);
+  const cipher = createCipheriv("aes-256-gcm", getEncryptionKey(), iv);
   const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return ["v1", iv.toString("base64"), tag.toString("base64"), encrypted.toString("base64")].join(":");
@@ -34,7 +34,7 @@ export function decrypt(payload: string): string {
   if (version !== "v1" || !ivPart || !tagPart || !dataPart) {
     throw new Error("Formato de credencial invalido.");
   }
-  const decipher = createDecipheriv("aes-256-gcm", encryptionKey, Buffer.from(ivPart, "base64"));
+  const decipher = createDecipheriv("aes-256-gcm", getEncryptionKey(), Buffer.from(ivPart, "base64"));
   decipher.setAuthTag(Buffer.from(tagPart, "base64"));
   return Buffer.concat([decipher.update(Buffer.from(dataPart, "base64")), decipher.final()]).toString("utf8");
 }

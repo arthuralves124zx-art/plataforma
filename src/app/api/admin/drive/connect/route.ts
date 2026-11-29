@@ -3,7 +3,7 @@ import { CodeChallengeMethod } from "google-auth-library";
 import { requireAdmin } from "@/lib/auth";
 import { handleApiError, json } from "@/lib/http";
 import { hmac, randomToken } from "@/lib/crypto";
-import { appSecret, appUrl, isProd } from "@/lib/env";
+import { appUrl, getAppSecret, isProd } from "@/lib/env";
 import { makeOAuthClient } from "@/lib/storage/drive";
 
 export async function GET(request: NextRequest) {
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
 }
 
 export function signState(state: string) {
-  return hmac(state, appSecret);
+  return hmac(state, getAppSecret());
 }
 
 export const OAUTH_REDIRECT = `${appUrl}/api/admin/drive/callback`;

@@ -3,6 +3,8 @@
 Este guia usa **uma VPS com Docker + Caddy (HTTPS automático) + SQLite em volume persistente**.
 O app foi feito para **um único processo longo** (worker de importação, rate limit em memória e SQLite local), então **não use Vercel/serverless** sem migrar o banco.
 
+Se você publicar por uma plataforma que faz build automático direto do GitHub: o build já funciona sem segredos (`npm run build` usa valores temporários só para compilar). Em **runtime**, porém, `ENCRYPTION_KEY`, `APP_SECRET`, `APP_URL` e um **volume persistente** continuam obrigatórios. Sem volume persistente o SQLite volta ao estado inicial a cada deploy.
+
 ## Antes de começar — o que é “VPS gratuita”
 
 Não existe VPS gratuita séria sem verificação de identidade/cartão. As opções reais mais usadas são:

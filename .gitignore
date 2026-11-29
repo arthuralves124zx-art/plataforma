@@ -8,6 +8,10 @@ prisma/dev.db
 prisma/dev.db-journal
 prisma/test.db
 prisma/test.db-journal
+prisma/build.db
+prisma/build.db-journal
+prisma/build.db-wal
+prisma/build.db-shm
 test-storage
 storage/videos
 storage/cache

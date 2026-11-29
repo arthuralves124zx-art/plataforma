@@ -47,26 +47,45 @@ function keyFromHex(value: string | undefined): Buffer | null {
 // ambiente (produção, staging, preview ou NODE_ENV vazio) exige chaves próprias.
 const relaxedSecrets = process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
 
-function requireSecret(name: string, value: string | undefined): string {
-  if (value) return value;
-  if (relaxedSecrets) return name === "APP_SECRET" ? "lumina-dev-secret-change-me" : "";
-  throw new Error(`${name} é obrigatório fora de desenvolvimento/teste.`);
-}
-
-const explicitKey = keyFromHex(env.ENCRYPTION_KEY);
-if (!explicitKey && !relaxedSecrets) {
-  throw new Error("ENCRYPTION_KEY é obrigatório (64 caracteres hexadecimal) fora de desenvolvimento/teste.");
-}
-if (explicitKey && !relaxedSecrets && explicitKey.every((byte) => byte === 0)) {
-  throw new Error("ENCRYPTION_KEY não pode ser o valor de exemplo (zeros). Gere uma nova com: openssl rand -hex 32");
-}
-if (env.APP_SECRET && !relaxedSecrets && /^0+$/.test(env.APP_SECRET.trim())) {
-  throw new Error("APP_SECRET não pode ser o valor de exemplo (zeros). Gere uma nova com: openssl rand -hex 32");
-}
-
 const devEphemeralKey = Buffer.from("lumina-dev-ephemeral-key-do-not-use-in-production!!");
 
-export const encryptionKey: Buffer = explicitKey ?? devEphemeralKey;
-export const appSecret: string = requireSecret("APP_SECRET", env.APP_SECRET);
+let resolvedKey: Buffer | undefined;
+
+/**
+ * Valida a chave apenas quando ela é realmente usada (em runtime).
+ * Assim o `next build` funciona sem segredos, mas nenhuma requisição real
+ * consegue rodar em produção com a chave de desenvolvimento ou ausente.
+ */
+export function getEncryptionKey(): Buffer {
+  if (resolvedKey) return resolvedKey;
+  const key = keyFromHex(env.ENCRYPTION_KEY);
+  if (!key && !relaxedSecrets) {
+    throw new Error("ENCRYPTION_KEY é obrigatório (64 caracteres hexadecimal) fora de desenvolvimento/teste.");
+  }
+  if (key && !relaxedSecrets && key.every((byte) => byte === 0)) {
+    throw new Error("ENCRYPTION_KEY não pode ser o valor de exemplo (zeros). Gere uma nova com: openssl rand -hex 32");
+  }
+  resolvedKey = key ?? devEphemeralKey;
+  return resolvedKey;
+}
+
+let resolvedAppSecret: string | undefined;
+
+export function getAppSecret(): string {
+  if (resolvedAppSecret) return resolvedAppSecret;
+  const value = env.APP_SECRET;
+  if (!value) {
+    if (relaxedSecrets) {
+      resolvedAppSecret = "lumina-dev-secret-change-me";
+      return resolvedAppSecret;
+    }
+    throw new Error("APP_SECRET é obrigatório fora de desenvolvimento/teste.");
+  }
+  if (!relaxedSecrets && /^0+$/.test(value.trim())) {
+    throw new Error("APP_SECRET não pode ser o valor de exemplo (zeros). Gere uma nova com: openssl rand -hex 32");
+  }
+  resolvedAppSecret = value;
+  return resolvedAppSecret;
+}
 
 export const appUrl = env.APP_URL.replace(/\/$/, "");
