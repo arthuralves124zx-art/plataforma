@@ -119,9 +119,35 @@ export async function driveStatus() {
   }
 }
 
-export async function driveUpload(filePath: string, fileName: string, mimeType: string) {
+function escapeDriveQuery(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
+/** Cria (ou reaproveita) uma pasta no Drive, opcionalmente dentro de outra pasta. */
+export async function driveEnsureFolder(name: string, parentId?: string | null): Promise<string> {
   const drive = await getDriveClient();
-  const folderId = await getGoogleSetting("folder_id");
+  const safeName = name.replace(/[\\/]/g, " - ").trim().slice(0, 120) || "Sem nome";
+  const parent = parentId === undefined ? await getGoogleSetting("folder_id") : parentId;
+  const parentFilter = parent ? ` and '${escapeDriveQuery(parent)}' in parents` : "";
+  const q = `mimeType='application/vnd.google-apps.folder' and name='${escapeDriveQuery(safeName)}' and trashed=false${parentFilter}`;
+  const existing = await drive.files.list({ q, fields: "files(id,name)", pageSize: 1, spaces: "drive" });
+  const found = existing.data.files?.[0]?.id;
+  if (found) return found;
+  const created = await drive.files.create({
+    requestBody: {
+      name: safeName,
+      mimeType: "application/vnd.google-apps.folder",
+      ...(parent ? { parents: [parent] } : {}),
+    },
+    fields: "id,name",
+  });
+  if (!created.data.id) throw new Error("O Google Drive não retornou o ID da pasta criada.");
+  return created.data.id;
+}
+
+export async function driveUpload(filePath: string, fileName: string, mimeType: string, targetFolderId?: string | null) {
+  const drive = await getDriveClient();
+  const folderId = targetFolderId === undefined ? await getGoogleSetting("folder_id") : targetFolderId;
   const fileSize = (await stat(filePath)).size;
   const response = await drive.files.create(
     {

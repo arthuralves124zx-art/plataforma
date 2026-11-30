@@ -6,7 +6,7 @@ import { prisma } from "../db";
 import { ApiError } from "../http";
 import { logger } from "../logger";
 import { closeTelegramClient, downloadTelegramMedia, downloadTelegramVideo, listTopicPdfs, listTopicVideos } from "../telegram/client";
-import { driveUpload } from "../storage/drive";
+import { driveEnsureFolder, driveUpload } from "../storage/drive";
 import { contentTypeFor } from "../storage/local";
 import { isExampleTitle } from "../lesson-tree";
 import { parsePdfCaption } from "../pdf-catalog";
@@ -18,6 +18,23 @@ const globalForWorker = globalThis as unknown as {
   importTimer?: NodeJS.Timeout;
   importBusy?: boolean;
 };
+
+const uploadFolderCache = new Map<string, string>();
+
+/** Organiza os uploads em Lumina / Matéria / Módulo dentro do Drive. */
+async function uploadFolderFor(moduleId: string): Promise<string> {
+  const cached = uploadFolderCache.get(moduleId);
+  if (cached) return cached;
+  const module = await prisma.module.findUnique({
+    where: { id: moduleId },
+    include: { subject: true },
+  });
+  const rootId = await driveEnsureFolder("Lumina", null);
+  const subjectId = await driveEnsureFolder(module?.subject?.name ?? "Outros", rootId);
+  const folderId = await driveEnsureFolder(module?.name ?? "Geral", subjectId);
+  uploadFolderCache.set(moduleId, folderId);
+  return folderId;
+}
 
 function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -182,7 +199,8 @@ async function processPdfJob(
 
         await prisma.importItem.update({ where: { id: item.id }, data: { status: "uploading" } });
         await prisma.importJob.update({ where: { id: jobId }, data: { phase: "uploading" } });
-        const uploaded = await driveUpload(tempPath, pdf.fileName, "application/pdf");
+        const folderId = await uploadFolderFor(topic.moduleId);
+        const uploaded = await driveUpload(tempPath, pdf.fileName, "application/pdf", folderId);
 
         const data = {
           title: parsed.title,
@@ -359,7 +377,8 @@ export async function processJob(jobId: string) {
 
           await prisma.importItem.update({ where: { id: item.id }, data: { status: "uploading" } });
           await prisma.importJob.update({ where: { id: jobId }, data: { phase: "uploading" } });
-          const uploaded = await driveUpload(tempPath, video.fileName, video.mimeType ?? contentTypeFor(video.fileName));
+          const folderId = await uploadFolderFor(job.topic.moduleId);
+          const uploaded = await driveUpload(tempPath, video.fileName, video.mimeType ?? contentTypeFor(video.fileName), folderId);
 
           const position = await prisma.lesson.aggregate({
             where: { moduleId: job.topic.moduleId },
