@@ -204,8 +204,17 @@ async function credentials(): Promise<{ apiId: number; apiHash: string }> {
 export async function makeTelegramClient(session?: string): Promise<TelegramClient> {
   const { apiId, apiHash } = await credentials();
   return new TelegramClient(new StringSession(session ?? ""), apiId, apiHash, {
-    connectionRetries: 3,
+    connectionRetries: 5,
     timeout: 30,
+    maxConcurrentDownloads: 4,
+    downloadPool: {
+      partSize: 1024 * 1024,
+      download: {
+        sessions: 4,
+        inFlight: 4,
+        partSize: 1024 * 1024,
+      },
+    },
   });
 }
 
