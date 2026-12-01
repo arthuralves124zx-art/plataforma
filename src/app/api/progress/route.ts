@@ -15,11 +15,14 @@ export async function POST(request: NextRequest) {
     // A duração sempre vem do banco: o cliente não pode inflar o próprio progresso.
     const duration = lesson.durationSec ?? 0;
     const computedPercent = duration > 0 ? Math.min(100, Math.round((input.positionSec / duration) * 1000) / 10) : 0;
-    const completed = input.completed ?? (duration > 0 && computedPercent >= 95);
 
     const existing = await prisma.lessonProgress.findUnique({
       where: { userId_lessonId: { userId: user.id, lessonId: input.lessonId } },
     });
+    // Um save de posição não pode desfazer uma conclusão já persistida.
+    const completed = input.completed ?? (
+      Boolean(existing?.completed) || (duration > 0 && computedPercent >= 95)
+    );
     const percent = Math.max(existing?.percent ?? 0, computedPercent);
 
     const [progress] = await prisma.$transaction([

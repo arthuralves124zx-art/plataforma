@@ -8,7 +8,7 @@ import {
   Loader2, Maximize, Minimize, Pause, PictureInPicture2, Play, Rewind, Settings2,
   SkipForward, Volume1, Volume2, VolumeX,
 } from "lucide-react";
-import { apiFetch, formatTime } from "@/lib/client/api";
+import { ApiRequestError, apiFetch, formatTime } from "@/lib/client/api";
 import { Badge, Button } from "./ui";
 import { LessonNotes } from "./lesson-notes";
 import { cn } from "@/lib/cn";
@@ -28,6 +28,66 @@ export type PlayerLesson = {
 };
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+type ProgressResponse = {
+  progress: { positionSec: number; percent: number; completed: boolean };
+};
+
+type ProgressSaveJob = {
+  lessonId: string;
+  positionSec: number;
+  markCompleted: boolean;
+  explicit: boolean;
+  refresh: boolean;
+  attempts: number;
+  resolve?: (ok: boolean) => void;
+};
+
+type SaveOptions = {
+  force?: boolean;
+  markCompleted?: boolean;
+  explicit?: boolean;
+  refresh?: boolean;
+};
+
+type SaveFailure = { job: ProgressSaveJob; message: string };
+
+function saveErrorMessage(error: unknown): string {
+  const status = error instanceof ApiRequestError ? error.status : 0;
+  if (status === 401) return "Sessão expirada. Faça login novamente para salvar o progresso.";
+  if (status === 403) return "CSRF inválido ou sessão expirada. Recarregue a página e tente novamente.";
+  if (status === 404) return "Aula não encontrada. Recarregue a página.";
+  if (status === 429) return "Muitas tentativas de salvar. Aguarde alguns segundos e tente novamente.";
+  if (status >= 500) return "Falha ao salvar progresso no servidor. Tente novamente.";
+  if (status >= 400) return "O servidor recusou o progresso enviado. Recarregue a página e tente novamente.";
+  return "Falha ao salvar progresso. Verifique sua conexão e tente novamente.";
+}
+
+// 401/403/404/400 não melhoram com retry imediato: só faz sentido insistir em
+// falhas transitórias (rede, 408, 429, 5xx).
+function isRetryableSaveError(error: unknown): boolean {
+  if (!(error instanceof ApiRequestError)) return true;
+  if (error.status === 408 || error.status === 429) return true;
+  return error.status >= 500 || error.status === 0;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function progressBody(
+  lessonId: string,
+  durationSec: number,
+  job: Pick<ProgressSaveJob, "positionSec" | "markCompleted">,
+): string {
+  const duration = Number.isFinite(durationSec) ? Math.round(durationSec) : 0;
+  return JSON.stringify({
+    lessonId,
+    positionSec: Math.max(0, Math.floor(job.positionSec)),
+    ...(duration > 0 ? { durationSec: duration } : {}),
+    ...(job.markCompleted ? { completed: true } : {}),
+  });
+}
 
 type WebkitVideo = HTMLVideoElement & {
   webkitEnterFullscreen?: () => void;
@@ -57,8 +117,26 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const saveRef = useRef({ last: 0, saving: false, completed: Boolean(lesson.progress?.completed) });
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const positionRef = useRef(lesson.progress?.positionSec ?? 0);
+  const durationRef = useRef(lesson.durationSec ?? 0);
+  const readyRef = useRef(false);
+  const lessonIdRef = useRef(lesson.id);
+  lessonIdRef.current = lesson.id;
+  const completedRef = useRef(Boolean(lesson.progress?.completed));
+  const completingRef = useRef(false);
+  const navigatingRef = useRef(false);
+  const saveRef = useRef<{
+    lastSaved: number;
+    queue: ProgressSaveJob[];
+    draining: boolean;
+    lastBeaconAt: number;
+  }>({
+    lastSaved: lesson.progress?.positionSec ?? 0,
+    queue: [],
+    draining: false,
+    lastBeaconAt: 0,
+  });
 
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -74,39 +152,204 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
   const [menu, setMenu] = useState<"speed" | "quality" | null>(null);
   const [completed, setCompleted] = useState(Boolean(lesson.progress?.completed));
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<SaveFailure | null>(null);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [resumeHint, setResumeHint] = useState<number | null>(null);
 
-  const saveProgress = useCallback(async (position: number, force = false, markCompleted = false) => {
-    if (!Number.isFinite(position) || position < 0) return;
-    if (!force && Math.abs(position - saveRef.current.last) < 5) return;
-    if (saveRef.current.saving) return;
-    saveRef.current.saving = true;
-    saveRef.current.last = position;
+  // Fila serializada: um save por vez, sempre com a posição mais recente.
+  // Saves automáticos são coalescidos; ações explícitas nunca são descartadas.
+  const drainQueue = useCallback(async () => {
+    const ref = saveRef.current;
+    if (ref.draining) return;
+    ref.draining = true;
     setSaving(true);
     try {
-      await apiFetch("/api/progress", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lessonId: lesson.id,
-          positionSec: Math.floor(position),
-          durationSec: duration || undefined,
-          completed: markCompleted || undefined,
-        }),
-      });
-      if (markCompleted) {
-        saveRef.current.completed = true;
-        setCompleted(true);
+      while (ref.queue.length > 0) {
+        const job = ref.queue.shift();
+        if (!job) break;
+        try {
+          const data = await apiFetch<ProgressResponse>("/api/progress", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: progressBody(job.lessonId, durationRef.current, job),
+          });
+          // A fila pode terminar depois de trocar de aula: só reflete no estado
+          // se o job ainda pertence à aula exibida.
+          if (job.lessonId !== lessonIdRef.current) {
+            job.resolve?.(true);
+            continue;
+          }
+          ref.lastSaved = data.progress.positionSec;
+          // Um save automático não deve apagar o aviso de uma ação explícita
+          // (ex.: concluir) que ainda falhou; só o mesmo tipo de ação limpa.
+          setSaveError((current) => {
+            if (!current) return null;
+            if (!current.job.explicit) return null;
+            return job.markCompleted === current.job.markCompleted ? null : current;
+          });
+          const wasCompleted = completedRef.current;
+          if (data.progress.completed !== wasCompleted) {
+            completedRef.current = data.progress.completed;
+            setCompleted(data.progress.completed);
+          }
+          if (data.progress.completed) completingRef.current = false;
+          // Ao concluir/desconcluir, reflete o novo estado na sidebar e no módulo.
+          if (job.refresh || data.progress.completed !== wasCompleted) router.refresh();
+          job.resolve?.(true);
+        } catch (error) {
+          if (job.attempts < 2 && isRetryableSaveError(error)) {
+            job.attempts += 1;
+            ref.queue.unshift(job);
+            await wait(500 * job.attempts);
+            continue;
+          }
+          if (job.lessonId === lessonIdRef.current) {
+            setSaveError((current) => (
+              current?.job.explicit && !job.explicit
+                ? current
+                : { job, message: saveErrorMessage(error) }
+            ));
+          }
+          if (job.markCompleted && job.lessonId === lessonIdRef.current) completingRef.current = false;
+          job.resolve?.(false);
+        }
       }
-    } catch {
-      // Falha de rede não interrompe a reprodução; nova tentativa no próximo tick.
     } finally {
-      saveRef.current.saving = false;
+      ref.draining = false;
       setSaving(false);
     }
-  }, [lesson.id, duration]);
+  }, [lesson.id, router]);
+
+  const saveProgress = useCallback((position: number, options: SaveOptions = {}): Promise<boolean> => {
+    const { force = false, markCompleted = false, explicit = false, refresh = false } = options;
+    if (!Number.isFinite(position) || position < 0) return Promise.resolve(false);
+    const ref = saveRef.current;
+    const wanted = Math.max(0, Math.floor(position));
+    const isManual = explicit || markCompleted;
+    // Save automático antes do vídeo carregar (ou antes do resume aplicado) não
+    // pode gravar 0 por cima da posição persistida.
+    if (!force && !isManual) {
+      if (!readyRef.current) return Promise.resolve(false);
+      if (Math.abs(wanted - ref.lastSaved) < 5) return Promise.resolve(false);
+    }
+    if (markCompleted && completedRef.current && !refresh) return Promise.resolve(true);
+    // Evita enfileirar um pedido de conclusão por timeupdate enquanto o anterior
+    // (ou o retry dele) ainda está em andamento.
+    if (markCompleted && completingRef.current) return Promise.resolve(true);
+    if (markCompleted) completingRef.current = true;
+
+    return new Promise<boolean>((resolve) => {
+      const job: ProgressSaveJob = {
+        lessonId: lesson.id,
+        positionSec: wanted,
+        markCompleted,
+        explicit: isManual,
+        refresh: refresh || markCompleted,
+        attempts: 0,
+        resolve,
+      };
+      if (!job.explicit) {
+        // Coalesce saves automáticos: o mais novo substitui o pendente.
+        const index = ref.queue.findIndex((queued) => !queued.explicit);
+        if (index >= 0) {
+          ref.queue[index].resolve?.(false);
+          ref.queue[index] = job;
+        } else {
+          ref.queue.push(job);
+        }
+      } else {
+        ref.queue.push(job);
+      }
+      void drainQueue();
+    });
+  }, [drainQueue]);
+
+  // Flush best-effort para quando a aba é escondida/fechada: keepalive garante
+  // que o request sobreviva à navegação, com CSRF/credentials do apiFetch.
+  const sendProgressBeacon = useCallback((position: number, markCompleted: boolean) => {
+    void apiFetch<ProgressResponse>("/api/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: progressBody(lesson.id, durationRef.current, { positionSec: position, markCompleted }),
+    }).catch(() => {});
+  }, [lesson.id]);
+
+  const flushBeacon = useCallback(() => {
+    const ref = saveRef.current;
+    const now = Date.now();
+    if (now - ref.lastBeaconAt < 1500) return;
+    const position = positionRef.current;
+    const pendingCompletion = ref.queue.some((job) => job.markCompleted);
+    const markCompleted = completedRef.current || pendingCompletion;
+    if (!readyRef.current && !markCompleted) return;
+    if (position < 1 && !markCompleted) return;
+    ref.lastBeaconAt = now;
+    if (position > ref.lastSaved) ref.lastSaved = position;
+    sendProgressBeacon(position, markCompleted);
+  }, [sendProgressBeacon]);
+
+  // Sem throttle: usado no unmount/troca de aula, quando perdemos a chance.
+  const sendFinalBeacon = useCallback(() => {
+    const position = positionRef.current;
+    const markCompleted = completedRef.current
+      || saveRef.current.queue.some((job) => job.markCompleted);
+    if (!readyRef.current && !markCompleted) return;
+    if (position < 1 && !markCompleted) return;
+    sendProgressBeacon(position, markCompleted);
+  }, [sendProgressBeacon]);
+
+  const retrySave = useCallback(() => {
+    const failure = saveError;
+    if (!failure) return;
+    const ref = saveRef.current;
+    setSaveError(null);
+    ref.queue.unshift({ ...failure.job, attempts: 0, explicit: true, resolve: undefined });
+    void drainQueue();
+  }, [drainQueue, saveError]);
+
+  const goToLesson = useCallback(async (targetId: string) => {
+    if (navigatingRef.current) return;
+    navigatingRef.current = true;
+    const video = videoRef.current;
+    const position = positionRef.current || video?.currentTime || 0;
+    try {
+      // Navegar só depois de tentar persistir a posição atual.
+      await saveProgress(position, { force: true, explicit: true });
+    } finally {
+      router.push(`/assistir/${targetId}`);
+      // Libera após a transição (evita navegações duplicadas por clique repetido).
+      setTimeout(() => { navigatingRef.current = false; }, 1500);
+    }
+  }, [router, saveProgress]);
+
+  // Ao trocar de aula o componente é reaproveitado: reinicia o estado de save.
+  // Depende apenas do id para que router.refresh() (novo progresso) não
+  // reinicie a reprodução.
+  useEffect(() => {
+    const ref = saveRef.current;
+    const resume = lesson.progress?.positionSec ?? 0;
+    ref.lastSaved = resume;
+    ref.queue = [];
+    ref.lastBeaconAt = 0;
+    completedRef.current = Boolean(lesson.progress?.completed);
+    completingRef.current = false;
+    readyRef.current = false;
+    durationRef.current = lesson.durationSec ?? 0;
+    positionRef.current = resume;
+    setCompleted(Boolean(lesson.progress?.completed));
+    setSaving(false);
+    setSaveError(null);
+    setCurrentTime(resume);
+    setDuration(lesson.durationSec ?? 0);
+    setBuffered(0);
+    setPlaying(false);
+    setResumeHint(resume > 5 ? resume : null);
+    setLoading(true);
+    setMessage("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lesson.id]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -119,6 +362,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
     const video = videoRef.current;
     if (!video || !Number.isFinite(video.duration)) return;
     video.currentTime = Math.max(0, Math.min(video.duration - 0.1, video.currentTime + seconds));
+    positionRef.current = video.currentTime;
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -220,27 +464,44 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
     const video = videoRef.current;
     if (!video) return;
     const resume = lesson.progress?.positionSec ?? 0;
-    if (resume > 5) setResumeHint(resume);
+    let loadedOnce = false;
 
     const onLoaded = () => {
-      setDuration(video.duration || lesson.durationSec || 0);
-      if (resume > 5 && resume < (video.duration || Infinity) - 10) {
+      if (loadedOnce) return;
+      loadedOnce = true;
+      const videoDuration = Number.isFinite(video.duration) ? video.duration : 0;
+      durationRef.current = videoDuration || lesson.durationSec || 0;
+      setDuration(durationRef.current);
+      if (resume > 5 && resume < (videoDuration || Infinity) - 10) {
         video.currentTime = resume;
+        positionRef.current = resume;
         setCurrentTime(resume);
+      } else {
+        positionRef.current = video.currentTime;
       }
+      // Só a partir daqui saves automáticos são seguros (resume já aplicado).
+      readyRef.current = true;
       setLoading(false);
     };
     const onTime = () => {
+      positionRef.current = video.currentTime;
       setCurrentTime(video.currentTime);
       if (video.buffered.length) setBuffered(video.buffered.end(video.buffered.length - 1));
+      if (!readyRef.current) return;
       void saveProgress(video.currentTime);
-      if (!saveRef.current.completed && video.duration && video.currentTime / video.duration >= 0.95) {
-        void saveProgress(video.currentTime, true, true);
+      if (!completedRef.current && video.duration && video.currentTime / video.duration >= 0.95) {
+        void saveProgress(video.currentTime, { force: true, markCompleted: true, refresh: true });
       }
     };
     const onEnded = () => {
       setPlaying(false);
-      void saveProgress(video.duration || 0, true, true);
+      const endPosition = Number.isFinite(video.duration) ? video.duration : video.currentTime;
+      void saveProgress(endPosition, { force: true, markCompleted: true, explicit: true, refresh: true });
+    };
+    const onPause = () => {
+      setPlaying(false);
+      // Flush ao pausar: ação do usuário, não pode esperar o próximo tick.
+      if (readyRef.current) void saveProgress(video.currentTime, { force: true });
     };
     const onError = () => {
       setLoading(false);
@@ -251,28 +512,52 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
     const onWebkitPip = () => {
       setPictureInPicture((video as WebkitVideo).webkitPresentationMode === "picture-in-picture");
     };
+    const onPlay = () => setPlaying(true);
+    const onWaiting = () => setLoading(true);
+    const onPlaying = () => setLoading(false);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushBeacon();
+    };
+    const onPageHide = () => flushBeacon();
+
     video.addEventListener("loadedmetadata", onLoaded);
     video.addEventListener("timeupdate", onTime);
     video.addEventListener("ended", onEnded);
+    video.addEventListener("pause", onPause);
     video.addEventListener("error", onError);
     video.addEventListener("enterpictureinpicture", onEnterPip);
     video.addEventListener("leavepictureinpicture", onLeavePip);
     video.addEventListener("webkitpresentationmodechanged", onWebkitPip);
-    video.addEventListener("play", () => setPlaying(true));
-    video.addEventListener("pause", () => setPlaying(false));
-    video.addEventListener("waiting", () => setLoading(true));
-    video.addEventListener("playing", () => setLoading(false));
+    video.addEventListener("play", onPlay);
+    video.addEventListener("waiting", onWaiting);
+    video.addEventListener("playing", onPlaying);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
+    // Metadados podem ter carregado antes da hidratação (vídeo em cache):
+    // sem isso o player ficaria no spinner e o resume não seria aplicado.
+    if (video.readyState >= 1 && video.currentSrc.includes(`/api/stream/${lesson.id}`)) onLoaded();
     return () => {
       video.removeEventListener("loadedmetadata", onLoaded);
       video.removeEventListener("timeupdate", onTime);
       video.removeEventListener("ended", onEnded);
+      video.removeEventListener("pause", onPause);
       video.removeEventListener("error", onError);
       video.removeEventListener("enterpictureinpicture", onEnterPip);
       video.removeEventListener("leavepictureinpicture", onLeavePip);
       video.removeEventListener("webkitpresentationmodechanged", onWebkitPip);
-      void saveProgress(video.currentTime, true);
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("playing", onPlaying);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
+      // Ao sair/trocar de aula, garante a posição via keepalive (sobrevive à navegação).
+      sendFinalBeacon();
     };
-  }, [lesson.id, lesson.progress?.positionSec, lesson.durationSec, saveProgress]);
+    // Reinicia listeners só por aula: router.refresh() não deve rebobinar o vídeo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lesson.id, saveProgress, flushBeacon, sendFinalBeacon]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -287,6 +572,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
       else if (event.key.toLowerCase() === "m") { setMuted((v) => !v); }
       else if (/^[0-9]$/.test(event.key) && videoRef.current?.duration) {
         videoRef.current.currentTime = (Number(event.key) / 10) * videoRef.current.duration;
+        positionRef.current = videoRef.current.currentTime;
       }
       setControlsVisible(true);
       restartHideTimer();
@@ -305,6 +591,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
   function dismissResume() {
     const video = videoRef.current;
     if (video && resumeHint !== null) video.currentTime = 0;
+    positionRef.current = 0;
     setResumeHint(null);
   }
 
@@ -317,6 +604,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
     if (!video?.duration || rect.width <= 0) return;
     const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
     video.currentTime = ratio * video.duration;
+    positionRef.current = video.currentTime;
     setCurrentTime(video.currentTime);
   };
 
@@ -327,6 +615,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
         className="video-frame group relative aspect-video w-full overflow-hidden rounded-2xl border border-surface-border bg-black shadow-[0_30px_80px_-40px_rgba(0,0,0,1)]"
         onMouseMove={() => { setControlsVisible(true); restartHideTimer(); }}
         onMouseLeave={() => { if (playing) setControlsVisible(false); }}
+        onTouchStart={() => { setControlsVisible(true); restartHideTimer(); }}
       >
         <video
           ref={videoRef}
@@ -364,6 +653,14 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
           <div className="absolute inset-x-4 top-4 z-20 mx-auto max-w-md rounded-xl border border-red-500/40 bg-red-950/85 px-4 py-3 text-center text-sm text-red-100 backdrop-blur">
             {message}
             <button onClick={() => { setMessage(""); videoRef.current?.load(); }} className="ml-3 font-bold underline">Tentar novamente</button>
+          </div>
+        )}
+
+        {saveError && (
+          <div role="alert" className="absolute inset-x-4 top-16 z-20 mx-auto flex max-w-md flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-xl border border-amber-500/40 bg-amber-950/90 px-4 py-2.5 text-center text-xs text-amber-100 backdrop-blur">
+            <span>{saveError.message}</span>
+            <button onClick={retrySave} className="font-bold underline hover:text-amber-50">Tentar novamente</button>
+            <button onClick={() => setSaveError(null)} className="text-amber-100/60 hover:text-amber-100" aria-label="Fechar aviso de progresso">✕</button>
           </div>
         )}
 
@@ -408,6 +705,26 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
 
             <div className="ml-auto flex items-center gap-1">
               {saving && <span className="mr-2 hidden items-center gap-1 text-[10px] text-white/50 sm:flex"><Loader2 className="h-3 w-3 animate-spin" /> salvando</span>}
+              <div className="mr-1 flex items-center gap-0.5 border-r border-white/15 pr-1">
+                <button
+                  onClick={() => { if (lesson.prevLessonId) void goToLesson(lesson.prevLessonId); }}
+                  disabled={!lesson.prevLessonId}
+                  className="grid h-10 w-10 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30 sm:h-9 sm:w-9"
+                  aria-label="Aula anterior"
+                  title="Aula anterior"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => { if (lesson.nextLessonId) void goToLesson(lesson.nextLessonId); }}
+                  disabled={!lesson.nextLessonId}
+                  className="grid h-10 w-10 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30 sm:h-9 sm:w-9"
+                  aria-label="Próxima aula"
+                  title="Próxima aula"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
               <div className="relative">
                 <button onClick={() => setMenu(menu === "speed" ? null : "speed")} className="flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-white/85 transition hover:bg-white/15 sm:h-9" aria-label="Velocidade">
                   <Gauge className="h-4 w-4" /> <span className="hidden sm:inline">{rate}x</span>
@@ -449,7 +766,7 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
 
       {/* Ações abaixo do player */}
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant={completed ? "subtle" : "ghost"} onClick={() => void saveProgress(videoRef.current?.currentTime ?? currentTime, true, true)} disabled={completed}>
+        <Button variant={completed ? "subtle" : "ghost"} onClick={() => void saveProgress(positionRef.current || (videoRef.current?.currentTime ?? currentTime), { force: true, markCompleted: true, explicit: true, refresh: true })} disabled={completed}>
           <CheckCircle2 className="h-4 w-4" /> {completed ? "Aula concluída" : "Marcar como concluída"}
         </Button>
         <LessonNotes
@@ -461,14 +778,14 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
           onTogglePictureInPicture={() => void togglePictureInPicture()}
         />
         {lesson.nextLessonId ? (
-          <Button onClick={() => { void saveProgress(currentTime, true); router.push(`/assistir/${lesson.nextLessonId}`); }}>
+          <Button onClick={() => void goToLesson(lesson.nextLessonId!)}>
             Próxima aula <SkipForward className="h-4 w-4" />
           </Button>
         ) : (
           <Link href={`/modulos/${lesson.module.id}`} className="btn-ghost">Voltar ao módulo <ListVideo className="h-4 w-4" /></Link>
         )}
         <div className="ml-auto flex gap-2">
-          {lesson.prevLessonId && <Link href={`/assistir/${lesson.prevLessonId}`} className="btn-ghost"><ChevronLeft className="h-4 w-4" /> Anterior</Link>}
+          {lesson.prevLessonId && <Button variant="ghost" onClick={() => void goToLesson(lesson.prevLessonId!)}><ChevronLeft className="h-4 w-4" /> Anterior</Button>}
           <Badge tone="neutral">Atalhos: espaço · ← → · J L · F · M</Badge>
         </div>
       </div>

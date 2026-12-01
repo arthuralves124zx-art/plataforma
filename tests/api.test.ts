@@ -156,5 +156,20 @@ describe("Gerenciamento de conteúdo", () => {
     const payload = (await detail.json()) as { progress: { completed: boolean; positionSec: number } };
     expect(payload.progress.completed).toBe(true);
     expect(payload.progress.positionSec).toBe(118);
+
+    // Um save posterior de posição (sem completed) não pode desfazer a conclusão.
+    const completedRow = await prisma.lessonProgress.findFirst({ where: { lessonId } });
+    const completedAt = completedRow?.completedAt?.getTime() ?? null;
+    const later = await saveProgress(makeRequest("/api/progress", {
+      method: "POST", token: student.token, csrf: student.csrf,
+      body: { lessonId, positionSec: 30, durationSec: 120 },
+    }));
+    expect(later.status).toBe(200);
+    const laterPayload = (await later.json()) as { progress: { completed: boolean; percent: number } };
+    expect(laterPayload.progress.completed).toBe(true);
+    expect(laterPayload.progress.percent).toBeGreaterThanOrEqual(95);
+    const laterRow = await prisma.lessonProgress.findFirst({ where: { lessonId } });
+    expect(laterRow?.positionSec).toBe(30);
+    expect(laterRow?.completedAt?.getTime() ?? null).toBe(completedAt);
   });
 });

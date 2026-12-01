@@ -1,43 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Clock3, CornerDownRight, ListVideo, Play } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock3, ListVideo } from "lucide-react";
 import { currentUser } from "@/lib/auth";
 import { getLessonForUser } from "@/lib/queries";
 import { VideoPlayer, type PlayerLesson } from "@/components/video-player";
+import { LessonSidebarList, type LessonSidebarSibling } from "@/components/lesson-sidebar-list";
 import { prisma } from "@/lib/db";
 import { Badge, Card, ProgressBar } from "@/components/ui";
-import { formatTime } from "@/lib/client/api";
-
-type Sibling = {
-  id: string;
-  title: string;
-  position: number;
-  durationSec: number | null;
-  importStatus: string;
-  parentLessonId?: string | null;
-};
-
-function SiblingRow({ sibling, activeId, progress, number, compact = false }: {
-  sibling: Sibling;
-  activeId: string;
-  progress?: { positionSec: number; percent: number; completed: boolean };
-  number: string;
-  compact?: boolean;
-}) {
-  const active = sibling.id === activeId;
-  return (
-    <Link href={`/assistir/${sibling.id}`} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 transition ${active ? "bg-brand-500/12 text-white" : "text-ink-muted hover:bg-white/5 hover:text-ink"}`}>
-      <span className={`grid shrink-0 place-items-center rounded-lg ${compact ? "h-7 w-7" : "h-8 w-8"} text-[11px] font-bold ${progress?.completed ? "bg-emerald-500/15 text-emerald-300" : active ? "bg-brand-500/20 text-brand-200" : "bg-white/5 text-ink-faint"}`}>
-        {progress?.completed ? <CheckCircle2 className="h-4 w-4" /> : compact ? <CornerDownRight className="h-3.5 w-3.5" /> : number}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className={`block truncate ${compact ? "text-[11px]" : "text-xs"} font-medium`}>{sibling.title}</span>
-        <span className="mt-0.5 flex items-center gap-1 text-[10px] text-ink-faint"><Clock3 className="h-3 w-3" /> {formatTime(sibling.durationSec)}{progress && !progress.completed && progress.percent > 0 && <span className="ml-1 text-brand-300">· {Math.round(progress.percent)}%</span>}</span>
-      </span>
-      {active && <Play className="h-3.5 w-3.5 fill-current text-brand-300" />}
-    </Link>
-  );
-}
 
 export default async function WatchPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -50,7 +19,7 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
     where: { userId: user.id, lessonId: { in: lesson.siblings.map((s) => s.id) } },
   });
   const sources = lesson.siblings.filter((s) => !s.parentLessonId);
-  const examplesByParent = new Map<string, Sibling[]>();
+  const examplesByParent = new Map<string, LessonSidebarSibling[]>();
   for (const sibling of lesson.siblings) {
     if (!sibling.parentLessonId) continue;
     const group = examplesByParent.get(sibling.parentLessonId) ?? [];
@@ -60,6 +29,21 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
   const sourceIds = new Set(sources.map((s) => s.id));
   const completedCount = moduleProgress.filter((p) => p.completed && sourceIds.has(p.lessonId)).length;
   const modulePercent = sources.length ? Math.round((completedCount / sources.length) * 100) : 0;
+
+  const sections = sources.map((source) => ({
+    source,
+    examples: examplesByParent.get(source.id) ?? [],
+  }));
+  const progressByLesson = Object.fromEntries(
+    moduleProgress.map((progress) => [
+      progress.lessonId,
+      {
+        positionSec: progress.positionSec,
+        percent: progress.percent,
+        completed: progress.completed,
+      },
+    ]),
+  );
 
   const playerLesson: PlayerLesson = {
     id: lesson.id,
@@ -120,20 +104,12 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
               <div className="mb-2 flex items-center justify-between text-[11px] text-ink-muted"><span>{completedCount} de {sources.length} aulas concluídas</span><span className="font-bold text-brand-200">{modulePercent}%</span></div>
               <ProgressBar value={modulePercent} tone={modulePercent === 100 ? "green" : "brand"} />
             </div>
-            <div className="max-h-[55vh] overflow-y-auto overscroll-contain p-2 sm:max-h-[60vh]">
-              {sources.map((source, index) => (
-                <div key={source.id} className="border-b border-surface-border/50 pb-1 last:border-b-0">
-                  <SiblingRow sibling={source} activeId={lesson.id} progress={moduleProgress.find((p) => p.lessonId === source.id)} number={String(index + 1).padStart(2, "0")} />
-                  {(examplesByParent.get(source.id)?.length ?? 0) > 0 && (
-                    <div className="ml-5 border-l border-brand-500/25 pl-1">
-                      {examplesByParent.get(source.id)!.map((example) => (
-                        <SiblingRow key={example.id} sibling={example} activeId={lesson.id} progress={moduleProgress.find((p) => p.lessonId === example.id)} number="" compact />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+            <LessonSidebarList
+              moduleId={lesson.module.id}
+              sections={sections}
+              activeId={lesson.id}
+              progressByLesson={progressByLesson}
+            />
           </Card>
           <Link href={`/modulos/${lesson.module.id}`} className="mt-3 inline-flex items-center gap-2 text-xs text-ink-muted transition hover:text-ink"><ArrowLeft className="h-3.5 w-3.5" /> Ver todos os módulos</Link>
         </aside>
