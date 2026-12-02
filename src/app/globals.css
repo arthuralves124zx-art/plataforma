@@ -4,6 +4,17 @@
 
 :root {
   color-scheme: dark;
+  /* Tokens consumidos pela sidebar de vidro (Liquid Glass). */
+  --color-background: #08090d;
+  --color-foreground: #f3f4f8;
+  --color-card: #101219;
+  --color-card-foreground: #f3f4f8;
+  --color-primary: #7355f6;
+  --color-primary-foreground: #ffffff;
+  --color-border: #242936;
+  --color-ring: #8b70ff;
+  --color-glass-highlight: #ffffff;
+  --color-glass-shadow: #000000;
 }
 
 * {
@@ -52,6 +63,73 @@ body {
   }
   .card-hover {
     @apply transition duration-300 hover:-translate-y-1 hover:border-brand-500/40 hover:shadow-glow;
+  }
+
+  /* Spotlight que segue o cursor (GlowCard / cards interativos). */
+  .card-hover,
+  .spotlight-card {
+    --spot-x: -9999px;
+    --spot-y: -9999px;
+    --spot-xp: 0;
+    --spot-yp: 0;
+    --glow-base: 265;
+    --glow-spread: 40;
+    --glow-size: 240;
+    --glow-border: 1.5;
+    position: relative;
+    isolation: isolate;
+  }
+
+  .card-hover::before,
+  .spotlight-card::before,
+  .card-hover::after,
+  .spotlight-card::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    border-radius: inherit;
+    background-repeat: no-repeat;
+    background-position: 50% 50%;
+    background-size: calc(100% + (2 * var(--glow-border) * 1px)) calc(100% + (2 * var(--glow-border) * 1px));
+  }
+
+  .card-hover::before,
+  .spotlight-card::before {
+    z-index: 2;
+    inset: 0;
+    border: calc(var(--glow-border) * 1px) solid transparent;
+    background-image: radial-gradient(
+      calc(var(--glow-size) * 0.75px) calc(var(--glow-size) * 0.75px) at var(--spot-x) var(--spot-y),
+      hsl(calc(var(--glow-base) + (var(--spot-xp) * var(--glow-spread))) 100% 72% / 0.85),
+      transparent 100%
+    );
+    -webkit-mask: linear-gradient(transparent, transparent), linear-gradient(#fff, #fff);
+    mask: linear-gradient(transparent, transparent), linear-gradient(#fff, #fff);
+    -webkit-mask-clip: padding-box, border-box;
+    mask-clip: padding-box, border-box;
+    -webkit-mask-composite: xor;
+    mask-composite: intersect;
+    filter: brightness(1.5);
+  }
+
+  .card-hover::after,
+  .spotlight-card::after {
+    z-index: -1;
+    inset: 0;
+    background-image: radial-gradient(
+      calc(var(--glow-size) * 1.15px) calc(var(--glow-size) * 1.15px) at var(--spot-x) var(--spot-y),
+      hsl(calc(var(--glow-base) + (var(--spot-xp) * var(--glow-spread))) 100% 60% / 0.1),
+      transparent 72%
+    );
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card-hover::before,
+    .spotlight-card::before,
+    .card-hover::after,
+    .spotlight-card::after {
+      display: none;
+    }
   }
   .btn {
     @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50;
@@ -134,6 +212,17 @@ video::-webkit-media-controls {
 
 .pb-mobile-nav {
   padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* Sidebar de vidro no drawer mobile: ocupa a largura e não mostra o botão de recolher. */
+.site-sidebar-mobile .gn-sidebar {
+  inline-size: 100%;
+  max-block-size: 100%;
+  min-block-size: 0;
+  block-size: 100%;
+}
+.site-sidebar-mobile .gn-sidebar-brand > button {
+  display: none;
 }
 
 @media (min-width: 1024px) {

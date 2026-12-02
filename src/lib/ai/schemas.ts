@@ -45,42 +45,11 @@ export const chunkSchema = z
 
 export const finishTranscriptSchema = z.object({ lessonId, sessionId });
 
-/**
- * Estrutura obrigatória devolvida pelo Gemini. Se a resposta não casar,
- * tratamos como falha — nunca inventamos conteúdo.
- */
-export const studyMaterialSchema = z.object({
-  summary: z.string().trim().min(1),
-  concepts: z
-    .array(
-      z.object({
-        term: z.string().trim().min(1),
-        definition: z.string().trim().min(1),
-      }),
-    )
-    .default([]),
-  formulas: z
-    .array(
-      z.object({
-        name: z.string().trim().min(1),
-        expression: z.string().trim().min(1),
-        when: z.string().trim().default(""),
-      }),
-    )
-    .default([]),
-  examPoints: z.array(z.string().trim().min(1)).default([]),
-  review: z.array(z.string().trim().min(1)).default([]),
-  flashcards: z
-    .array(
-      z.object({
-        front: z.string().trim().min(1),
-        back: z.string().trim().min(1),
-      }),
-    )
-    .default([]),
+/** Regeneração/atualização do material a partir de uma transcrição já salva. */
+export const materialRequestSchema = z.object({
+  lessonId,
+  force: z.boolean().optional().default(false),
 });
-
-export type StudyMaterial = z.infer<typeof studyMaterialSchema>;
 
 /** Converte um audioBase64 em bytes, rejeitando payloads acima do limite. */
 export function decodeAudioBase64(value: string, maxBytes: number): Buffer {

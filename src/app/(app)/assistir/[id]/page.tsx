@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, CheckCircle2, Clock3, ListVideo } from "lucide-react";
 import { currentUser } from "@/lib/auth";
 import { getLessonForUser } from "@/lib/queries";
@@ -11,7 +11,8 @@ import { Badge, Card, ProgressBar } from "@/components/ui";
 
 export default async function WatchPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const user = (await currentUser())!;
+  const user = await currentUser();
+  if (!user) redirect("/login");
   const lesson = await getLessonForUser(id, user.id).catch(() => null);
   if (!lesson) notFound();
 

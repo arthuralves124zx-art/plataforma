@@ -8,6 +8,7 @@ const tabs = [
   { href: "/admin", label: "Visão geral" },
   { href: "/admin/conteudo", label: "Conteúdo" },
   { href: "/admin/integracoes", label: "Integrações" },
+  { href: "/admin/monitor", label: "Monitor S9" },
 ];
 
 export function AdminTabs() {

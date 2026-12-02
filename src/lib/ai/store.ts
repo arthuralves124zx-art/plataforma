@@ -1,5 +1,21 @@
 import { prisma } from "@/lib/db";
-import type { StudyMaterial } from "./schemas";
+import { buildMindMap } from "./mind-map";
+import {
+  MATERIAL_PIPELINE_VERSION,
+  normalizeKey,
+  slugId,
+  type LessonAnalysis,
+  type MaterialMeta,
+  type StoredMaterial,
+  type StudyConcept,
+  type StudyExamPoint,
+  type StudyFlashcard,
+  type StudyFormula,
+  type StudyMaterial,
+  type StudyReview,
+  type StudySummary,
+  type SummaryTopic,
+} from "./material-schema";
 
 /**
  * Acesso a dados do piloto IA. Todos os modelos são novos e isolados;
@@ -274,7 +290,12 @@ export type MaterialState = {
   transcriptId?: string | null;
   model: string;
   status: "pending" | "generating" | "completed" | "failed";
-  material?: StudyMaterial | null;
+  material?: StoredMaterial | null;
+  analysis?: LessonAnalysis | null;
+  transcriptHash?: string | null;
+  pipelineVersion?: string;
+  generatedById?: string | null;
+  lastError?: string | null;
 };
 
 /** Cria/atualiza o registro de material. Em sucesso grava cada seção em JSON. */
@@ -284,18 +305,66 @@ export async function saveMaterial(state: MaterialState) {
     transcriptId: state.transcriptId ?? null,
     model: state.model,
     status: state.status,
+    pipelineVersion: state.pipelineVersion ?? MATERIAL_PIPELINE_VERSION,
+    transcriptHash: state.transcriptHash ?? null,
+    generatedById: state.generatedById ?? null,
+    analysisJson: state.analysis ? JSON.stringify(state.analysis) : null,
     summaryJson: material ? JSON.stringify(material.summary) : null,
     conceptsJson: material ? JSON.stringify(material.concepts) : null,
     formulasJson: material ? JSON.stringify(material.formulas) : null,
     examPointsJson: material ? JSON.stringify(material.examPoints) : null,
+    mindMapJson: material ? JSON.stringify(material.mindMap) : null,
     reviewJson: material ? JSON.stringify(material.review) : null,
     flashcardsJson: material ? JSON.stringify(material.flashcards) : null,
+    metaJson: material ? JSON.stringify(material.meta) : null,
+    lastError: state.lastError ?? null,
   };
 
   return prisma.lessonStudyMaterial.upsert({
     where: { lessonId: state.lessonId },
     create: { lessonId: state.lessonId, ...data },
     update: data,
+  });
+}
+
+/**
+ * Marca o material como em geração sem apagar o conteúdo anterior. Assim, se
+ * a atualização falhar, o aluno continua com a versão válida que já existia.
+ */
+export async function markMaterialGenerating(input: {
+  lessonId: string;
+  transcriptId: string;
+  model: string;
+  generatedById: string;
+}) {
+  return prisma.lessonStudyMaterial.upsert({
+    where: { lessonId: input.lessonId },
+    create: {
+      lessonId: input.lessonId,
+      transcriptId: input.transcriptId,
+      model: input.model,
+      status: "generating",
+      pipelineVersion: MATERIAL_PIPELINE_VERSION,
+      generatedById: input.generatedById,
+    },
+    update: {
+      transcriptId: input.transcriptId,
+      model: input.model,
+      status: "generating",
+      generatedById: input.generatedById,
+      lastError: null,
+    },
+  });
+}
+
+export async function markMaterialFailed(lessonId: string, message: string, model: string) {
+  return prisma.lessonStudyMaterial.updateMany({
+    where: { lessonId },
+    data: {
+      status: "failed",
+      lastError: message.slice(0, 500),
+      model,
+    },
   });
 }
 
@@ -312,32 +381,274 @@ export function parseCoverageJson(value: string | null): CoverageRange[] | null 
   return parseJson<CoverageRange[]>(value);
 }
 
-export function serializeMaterial(row: {
-  id: string;
-  lessonId: string;
-  transcriptId: string | null;
-  model: string;
-  status: string;
+function legacyString(value: string | null): string {
+  const parsed = parseJson<unknown>(value);
+  return typeof parsed === "string" ? parsed : "";
+}
+
+function legacyList<T>(value: string | null): T[] {
+  const parsed = parseJson<unknown>(value);
+  return Array.isArray(parsed) ? (parsed as T[]) : [];
+}
+
+function legacyTime() {
+  return null;
+}
+
+/**
+ * Converte materiais do piloto v1 (resumo raso) para o contrato v2, mantendo o
+ * conteúdo acessível até que o aluno peça a atualização. Nada é inventado: os
+ * campos simplesmente recebem o que já existia, sem timestamps.
+ */
+function upgradeLegacyMaterial(row: {
   summaryJson: string | null;
   conceptsJson: string | null;
   formulasJson: string | null;
   examPointsJson: string | null;
   reviewJson: string | null;
   flashcardsJson: string | null;
+  updatedAt?: Date;
+}): StoredMaterial {
+  const summaryText = legacyString(row.summaryJson);
+  const oldConcepts = legacyList<{ term?: string; definition?: string }>(row.conceptsJson);
+  const oldFormulas = legacyList<{ name?: string; expression?: string; when?: string }>(row.formulasJson);
+  const oldExamPoints = legacyList<string | { text?: string }>(row.examPointsJson);
+  const oldReview = legacyList<string | { text?: string }>(row.reviewJson);
+  const oldFlashcards = legacyList<{ front?: string; back?: string }>(row.flashcardsJson);
+
+  const concepts: StudyConcept[] = oldConcepts
+    .filter((concept) => concept.term && concept.definition)
+    .map((concept, index) => ({
+      id: slugId("conceito", concept.term ?? "", index),
+      term: concept.term ?? "",
+      definition: concept.definition ?? "",
+      explanation: "",
+      characteristics: [],
+      classifications: [],
+      examples: [],
+      relations: [],
+      complement: "",
+      examComplement: "",
+      time: legacyTime(),
+      provenance: "lesson",
+    }));
+
+  const formulas: StudyFormula[] = oldFormulas
+    .filter((formula) => formula.name && formula.expression)
+    .map((formula, index) => ({
+      id: slugId("formula", formula.name ?? "", index),
+      name: formula.name ?? "",
+      expression: formula.expression ?? "",
+      variables: [],
+      whenToUse: formula.when ?? "",
+      unitNotes: "",
+      lessonExample: "",
+      interpretation: "",
+      derivation: [],
+      complement: "",
+      examComplement: "",
+      time: legacyTime(),
+      provenance: "lesson",
+    }));
+
+  const examPoints: StudyExamPoint[] = oldExamPoints
+    .map((point, index) => ({
+      id: `prova-legado-${index}`,
+      text: typeof point === "string" ? point : point.text ?? "",
+      category: "outro" as const,
+      emphasis: "media" as const,
+      time: legacyTime(),
+      provenance: "lesson" as const,
+    }))
+    .filter((point) => point.text);
+
+  const reviewItems = oldReview
+    .map((item, index) => ({
+      id: `revisao-legado-${index}`,
+      text: typeof item === "string" ? item : item.text ?? "",
+      time: legacyTime(),
+    }))
+    .filter((item) => item.text);
+
+  const flashcards: StudyFlashcard[] = oldFlashcards
+    .filter((card) => card.front && card.back)
+    .map((card, index) => ({
+      id: `cartao-legado-${index}`,
+      front: card.front ?? "",
+      back: card.back ?? "",
+      hint: "",
+      tags: [],
+      time: legacyTime(),
+      provenance: "lesson",
+    }));
+
+  const topics: SummaryTopic[] = summaryText
+    ? [
+        {
+          id: "topico-legado-resumo",
+          title: "Resumo da aula",
+          explanation: summaryText,
+          keyIdea: "",
+          characteristics: [],
+          classifications: [],
+          rules: [],
+          examples: [],
+          applications: [],
+          relations: [],
+          time: legacyTime(),
+          provenance: "lesson",
+          children: [],
+        },
+      ]
+    : [];
+
+  const summary: StudySummary = { overview: summaryText, topics };
+  const review: StudyReview = {
+    keyPoints: reviewItems,
+    mustKnowConcepts: [],
+    essentialFormulas: [],
+    relations: [],
+    finalSynthesis: summaryText.slice(0, 420),
+  };
+
+  return {
+    summary,
+    concepts,
+    formulas,
+    examPoints,
+    mindMap: buildMindMap({
+      lessonTitle: "Aula",
+      overview: summaryText,
+      topics,
+      concepts,
+      formulas,
+    }),
+    review,
+    flashcards,
+    meta: {
+      pipelineVersion: "1",
+      transcriptHash: "",
+      transcriptChars: 0,
+      segmentCount: 0,
+      analyzedChunks: 0,
+      coverage: [],
+      warnings: [
+        "Este material foi gerado pela versão anterior do assistente (resumo superficial, sem timestamps). Atualize para obter a apostila completa.",
+      ],
+      generatedAt: (row.updatedAt ?? new Date()).toISOString(),
+    },
+  };
+}
+
+function readStoredMaterial(row: {
+  summaryJson: string | null;
+  conceptsJson: string | null;
+  formulasJson: string | null;
+  examPointsJson: string | null;
+  mindMapJson: string | null;
+  reviewJson: string | null;
+  flashcardsJson: string | null;
+  metaJson: string | null;
+  pipelineVersion: string;
+  updatedAt?: Date;
+}): StoredMaterial | null {
+  const summary = parseJson<StudySummary>(row.summaryJson);
+  const concepts = parseJson<StudyConcept[]>(row.conceptsJson);
+  const formulas = parseJson<StudyFormula[]>(row.formulasJson);
+  const examPoints = parseJson<StudyExamPoint[]>(row.examPointsJson);
+  const mindMap = parseJson<StoredMaterial["mindMap"]>(row.mindMapJson);
+  const review = parseJson<StudyReview>(row.reviewJson);
+  const flashcards = parseJson<StudyFlashcard[]>(row.flashcardsJson);
+  const meta = parseJson<MaterialMeta>(row.metaJson);
+
+  const looksV2 =
+    row.pipelineVersion !== "1" &&
+    summary &&
+    Array.isArray(summary.topics) &&
+    mindMap?.root &&
+    review?.keyPoints &&
+    meta;
+
+  if (looksV2 && summary && concepts && formulas && examPoints && mindMap && review && flashcards && meta) {
+    return {
+      summary,
+      concepts,
+      formulas,
+      examPoints,
+      mindMap,
+      review,
+      flashcards,
+      meta,
+    };
+  }
+
+  return upgradeLegacyMaterial(row);
+}
+
+export function serializeMaterial(row: {
+  id: string;
+  lessonId: string;
+  transcriptId: string | null;
+  model: string;
+  status: string;
+  pipelineVersion: string;
+  transcriptHash: string | null;
+  generatedById: string | null;
+  analysisJson: string | null;
+  summaryJson: string | null;
+  conceptsJson: string | null;
+  formulasJson: string | null;
+  examPointsJson: string | null;
+  mindMapJson: string | null;
+  reviewJson: string | null;
+  flashcardsJson: string | null;
+  metaJson: string | null;
+  lastError: string | null;
   updatedAt: Date;
 }) {
+  const hasContent = Boolean(row.summaryJson || row.mindMapJson || row.conceptsJson);
+  const material = hasContent ? readStoredMaterial(row) : null;
   return {
     id: row.id,
     lessonId: row.lessonId,
     transcriptId: row.transcriptId,
     model: row.model,
     status: row.status,
-    summary: parseJson<string>(row.summaryJson),
-    concepts: parseJson<unknown[]>(row.conceptsJson),
-    formulas: parseJson<unknown[]>(row.formulasJson),
-    examPoints: parseJson<unknown[]>(row.examPointsJson),
-    review: parseJson<unknown[]>(row.reviewJson),
-    flashcards: parseJson<unknown[]>(row.flashcardsJson),
+    pipelineVersion: row.pipelineVersion,
+    transcriptHash: row.transcriptHash,
+    generatedById: row.generatedById,
+    lastError: row.lastError,
     updatedAt: row.updatedAt,
+    summary: material?.summary ?? null,
+    concepts: material?.concepts ?? null,
+    formulas: material?.formulas ?? null,
+    examPoints: material?.examPoints ?? null,
+    mindMap: material?.mindMap ?? null,
+    review: material?.review ?? null,
+    flashcards: material?.flashcards ?? null,
+    meta: material?.meta ?? null,
   };
+}
+
+export function isMaterialStale(
+  row: { pipelineVersion: string; transcriptHash: string | null } | null,
+  currentHash: string,
+): boolean {
+  if (!row) return false;
+  return row.pipelineVersion !== MATERIAL_PIPELINE_VERSION || row.transcriptHash !== currentHash;
+}
+
+export async function getLessonMeta(lessonId: string) {
+  return prisma.lesson.findUnique({
+    where: { id: lessonId },
+    select: { id: true, title: true, durationSec: true },
+  });
+}
+
+/** Materiais antigos com IDs duplicados não devem quebrar a deduplicação. */
+export function uniqueMaterialKeys(material: StudyMaterial): string[] {
+  return [
+    ...material.concepts.map((concept) => `c:${normalizeKey(concept.term)}`),
+    ...material.formulas.map((formula) => `f:${normalizeKey(formula.expression)}`),
+  ];
 }

@@ -27,8 +27,8 @@ async function main(){
   while(true){
     const s = await snapshot();
     console.log(`[${now()}] jobs=${Object.entries(s.j).map(([k,v])=>`${k}=${v}`).join("|")||"none"} items=${Object.entries(s.it).map(([k,v])=>`${k}=${v}`).join("|")||"none"}`);
-    for(const r of s.running) console.log(`  RUNNING ${r.topic.groupTitle} - ${r.topic.topicTitle} proc=${r.processed}/${r.total} phase=${r.phase} att=${r.attempts}`);
-    for(const q of s.queuedFailed) console.log(`  ${q.status.toUpperCase()} ${q.topic.groupTitle} - ${q.topic.topicTitle} att=${q.attempts} err=${(q.error||"").slice(0,100)}`);
+    for(const r of s.running) console.log(`  RUNNING ${r.topic?.groupTitle} - ${r.topic?.topicTitle} proc=${r.processed}/${r.total} phase=${r.phase} att=${r.attempts}`);
+    for(const q of s.queuedFailed) console.log(`  ${q.status.toUpperCase()} ${q.topic?.groupTitle} - ${q.topic?.topicTitle} att=${q.attempts} err=${(q.error||"").slice(0,100)}`);
 
     const active = (s.j.running||0) + (s.j.queued||0);
     if(active === 0){ console.log(`[${now()}] CONCLUIDO`); await prisma.$disconnect(); process.exit(0); }

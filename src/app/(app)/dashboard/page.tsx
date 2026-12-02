@@ -4,6 +4,7 @@ import { currentUser } from "@/lib/auth";
 import { getDashboard } from "@/lib/queries";
 import { SubjectIcon } from "@/components/subject-icon";
 import { Badge, Card, EmptyState, ProgressBar, SectionHeading } from "@/components/ui";
+import { GlowCard } from "@/components/ui/spotlight-card";
 import { formatTime } from "@/lib/client/api";
 
 export const metadata = { title: "Início" };
@@ -63,26 +64,28 @@ export default async function DashboardPage() {
         />
         <div className="grid gap-4 sm:grid-cols-2">
           {data.subjects.map((subject) => (
-            <Link key={subject.id} href={`/materias/${subject.slug}`} className="card card-hover group relative overflow-hidden p-6">
-              <div className="absolute -right-8 -top-8 h-32 w-32 rounded-full opacity-[0.08] blur-2xl" style={{ background: subject.accent }} />
-              <div className="flex items-start gap-4">
-                <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border" style={{ borderColor: `${subject.accent}44`, background: `${subject.accent}18`, color: subject.accent }}>
-                  <SubjectIcon name={subject.icon} className="h-6 w-6" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-lg font-bold">{subject.name}</h3>
-                    <ArrowRight className="h-4 w-4 text-ink-faint transition group-hover:translate-x-1 group-hover:text-brand-300" />
+            <GlowCard key={subject.id} asChild customSize glowColor="purple" className="card card-hover group relative overflow-hidden p-6">
+              <Link href={`/materias/${subject.slug}`}>
+                <div className="absolute -right-8 -top-8 h-32 w-32 rounded-full opacity-[0.08] blur-2xl" style={{ background: subject.accent }} />
+                <div className="flex items-start gap-4">
+                  <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border" style={{ borderColor: `${subject.accent}44`, background: `${subject.accent}18`, color: subject.accent }}>
+                    <SubjectIcon name={subject.icon} className="h-6 w-6" />
                   </div>
-                  <p className="mt-1.5 line-clamp-2 text-sm text-ink-muted">{subject.description}</p>
-                  <div className="mt-5 flex gap-2">
-                    <Badge tone="neutral">{subject.modules.length} módulos</Badge>
-                    <Badge tone="neutral">{subject.lessonCount} aulas</Badge>
-                    {subject.exampleCount > 0 && <Badge tone="neutral">{subject.exampleCount} exemplos</Badge>}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display text-lg font-bold">{subject.name}</h3>
+                      <ArrowRight className="h-4 w-4 text-ink-faint transition group-hover:translate-x-1 group-hover:text-brand-300" />
+                    </div>
+                    <p className="mt-1.5 line-clamp-2 text-sm text-ink-muted">{subject.description}</p>
+                    <div className="mt-5 flex gap-2">
+                      <Badge tone="neutral">{subject.modules.length} módulos</Badge>
+                      <Badge tone="neutral">{subject.lessonCount} aulas</Badge>
+                      {subject.exampleCount > 0 && <Badge tone="neutral">{subject.exampleCount} exemplos</Badge>}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </Link>
+              </Link>
+            </GlowCard>
           ))}
         </div>
       </section>
@@ -93,21 +96,23 @@ export default async function DashboardPage() {
           {data.continueWatching.length ? (
             <div className="grid gap-3 sm:grid-cols-2">
               {data.continueWatching.map((item) => (
-                <Link key={item.lessonId} href={`/assistir/${item.lessonId}`} className="card card-hover group relative overflow-hidden p-4">
-                  <div className="mb-3 flex h-28 items-center justify-center overflow-hidden rounded-xl border border-white/5 bg-gradient-to-br from-surface-hover to-surface">
-                    <span className="grid h-11 w-11 place-items-center rounded-full border border-white/10 bg-black/40 transition group-hover:scale-110 group-hover:border-brand-400/50">
-                      <Play className="h-4 w-4 fill-current text-white" />
-                    </span>
-                    <span className="absolute bottom-3 right-3 rounded-md bg-black/70 px-2 py-1 text-[10px] font-semibold text-white">{formatTime(item.durationSec)}</span>
-                  </div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: item.subjectAccent }}>{item.subjectName}</p>
-                  <h3 className="mt-1 truncate text-sm font-semibold">{item.title}</h3>
-                  <p className="mt-0.5 truncate text-xs text-ink-faint">{item.moduleName}</p>
-                  <div className="mt-3 flex items-center gap-3">
-                    <ProgressBar value={item.percent} className="flex-1" />
-                    <span className="text-[10px] font-semibold text-ink-muted">{Math.round(item.percent)}%</span>
-                  </div>
-                </Link>
+                <GlowCard key={item.lessonId} asChild customSize glowColor="blue" className="card card-hover group relative overflow-hidden p-4">
+                  <Link href={`/assistir/${item.lessonId}`}>
+                    <div className="mb-3 flex h-28 items-center justify-center overflow-hidden rounded-xl border border-white/5 bg-gradient-to-br from-surface-hover to-surface">
+                      <span className="grid h-11 w-11 place-items-center rounded-full border border-white/10 bg-black/40 transition group-hover:scale-110 group-hover:border-brand-400/50">
+                        <Play className="h-4 w-4 fill-current text-white" />
+                      </span>
+                      <span className="absolute bottom-3 right-3 rounded-md bg-black/70 px-2 py-1 text-[10px] font-semibold text-white">{formatTime(item.durationSec)}</span>
+                    </div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: item.subjectAccent }}>{item.subjectName}</p>
+                    <h3 className="mt-1 truncate text-sm font-semibold">{item.title}</h3>
+                    <p className="mt-0.5 truncate text-xs text-ink-faint">{item.moduleName}</p>
+                    <div className="mt-3 flex items-center gap-3">
+                      <ProgressBar value={item.percent} className="flex-1" />
+                      <span className="text-[10px] font-semibold text-ink-muted">{Math.round(item.percent)}%</span>
+                    </div>
+                  </Link>
+                </GlowCard>
               ))}
             </div>
           ) : (
@@ -141,15 +146,17 @@ export default async function DashboardPage() {
         <SectionHeading eyebrow="Em andamento" title="Módulos recentes" description="Continue de onde você deixou em cada módulo." />
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {data.modules.map((module) => (
-            <Link key={module.id} href={`/modulos/${module.id}`} className="card card-hover p-5">
-              <div className="flex items-center justify-between gap-3">
-                <span className="h-2 w-2 rounded-full" style={{ background: module.accent, boxShadow: `0 0 12px ${module.accent}` }} />
-                <span className="text-[11px] text-ink-faint">{module.subjectName}</span>
-              </div>
-              <h3 className="mt-3 font-display text-base font-bold">{module.name}</h3>
-              <p className="mt-1 text-xs text-ink-muted">{module.completed} de {module.lessonCount} aulas</p>
-              <ProgressBar value={module.percent} className="mt-4" tone={module.percent === 100 ? "green" : "brand"} />
-            </Link>
+            <GlowCard key={module.id} asChild customSize glowColor="purple" className="card card-hover p-5">
+              <Link href={`/modulos/${module.id}`}>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="h-2 w-2 rounded-full" style={{ background: module.accent, boxShadow: `0 0 12px ${module.accent}` }} />
+                  <span className="text-[11px] text-ink-faint">{module.subjectName}</span>
+                </div>
+                <h3 className="mt-3 font-display text-base font-bold">{module.name}</h3>
+                <p className="mt-1 text-xs text-ink-muted">{module.completed} de {module.lessonCount} aulas</p>
+                <ProgressBar value={module.percent} className="mt-4" tone={module.percent === 100 ? "green" : "brand"} />
+              </Link>
+            </GlowCard>
           ))}
         </div>
       </section>

@@ -1,14 +1,16 @@
+import { z } from "zod";
 import { env } from "@/lib/env";
-import { studyMaterialSchema, type StudyMaterial } from "./schemas";
+import { logger } from "@/lib/logger";
 
 /**
- * Cliente mínimo do Google Gemini (generateContent) para gerar o material
- * de estudo a partir da transcrição. Chamada única ao final da aula.
- * Usa apenas `fetch` nativo. Sem fallback para modelos pagos.
+ * Cliente mínimo do Google Gemini (generateContent) usando `fetch` nativo.
+ * Recebe um prompt e um schema Zod; devolve o JSON já validado.
+ * Sem dependências novas e sem fallback para modelos pagos.
  */
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
 
 export type GeminiErrorKind = "config" | "http" | "timeout" | "network" | "invalid" | "blocked";
 
@@ -24,41 +26,26 @@ export class GeminiError extends Error {
   }
 }
 
-export type GenerateStudyMaterialOptions = {
+export type GenerateJsonOptions<T> = {
+  prompt: string;
+  schema: z.ZodType<T>;
   apiKey?: string;
   model?: string;
   timeoutMs?: number;
+  maxOutputTokens?: number;
+  temperature?: number;
   fetchImpl?: typeof fetch;
+  label?: string;
 };
-
-export function buildStudyMaterialPrompt(transcriptText: string): string {
-  return [
-    "Você é um professor assistente de ensino médio no Brasil.",
-    "Sua única fonte de verdade é a TRANSCRIÇÃO da aula fornecida abaixo.",
-    "Regras obrigatórias:",
-    "1. Use exclusivamente o conteúdo da transcrição. Não invente fatos, fórmulas, exemplos ou nomes que não apareçam nela.",
-    "2. Se alguma seção não tiver conteúdo na transcrição, devolva a lista vazia ([]) — nunca preencha com suposições.",
-    "3. Escreva em português do Brasil, com linguagem clara e adequada ao ensino médio.",
-    "4. Responda APENAS com um objeto JSON válido, sem texto fora do JSON e sem blocos de código.",
-    "5. O JSON deve seguir exatamente este formato:",
-    '{"summary":"resumo em 1 a 3 parágrafos",',
-    '"concepts":[{"term":"conceito","definition":"definição curta"}],',
-    '"formulas":[{"name":"nome","expression":"fórmula","when":"quando usar"}],',
-    '"examPoints":["ponto que pode cair na prova"],',
-    '"review":["revisão rápida em uma frase"],',
-    '"flashcards":[{"front":"pergunta","back":"resposta"}]}',
-    "",
-    "TRANSCRIÇÃO:",
-    '"""',
-    transcriptText,
-    '"""',
-  ].join("\n");
-}
 
 function extractJson(text: string): string {
   const trimmed = text.trim();
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return (fenced ? fenced[1] : trimmed).trim();
+  if (fenced) return fenced[1].trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start >= 0 && end > start) return trimmed.slice(start, end + 1);
+  return trimmed;
 }
 
 function readTextParts(payload: Record<string, unknown>): string {
@@ -78,24 +65,32 @@ function readTextParts(payload: Record<string, unknown>): string {
     .join("");
 }
 
-/** Gera o material estruturado. Lança GeminiError em qualquer falha. */
-export async function generateStudyMaterial(
-  transcriptText: string,
-  options: GenerateStudyMaterialOptions = {},
-): Promise<StudyMaterial> {
+function readFinishReason(payload: Record<string, unknown>): string | undefined {
+  const candidates = payload.candidates;
+  if (!Array.isArray(candidates) || candidates.length === 0) return undefined;
+  const first = candidates[0] as Record<string, unknown> | undefined;
+  return typeof first?.finishReason === "string" ? first.finishReason : undefined;
+}
+
+/**
+ * Gera e valida um JSON estruturado. Lança GeminiError em qualquer falha —
+ * nunca devolve conteúdo parcial ou inventado.
+ */
+export async function generateGeminiJson<T>(options: GenerateJsonOptions<T>): Promise<T> {
   const apiKey = options.apiKey ?? env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new GeminiError("GEMINI_API_KEY não configurada.", "config", 0);
   }
-
-  const text = transcriptText.trim();
-  if (!text) {
-    throw new GeminiError("Transcrição vazia.", "invalid", 400);
+  const prompt = options.prompt.trim();
+  if (!prompt) {
+    throw new GeminiError("Prompt vazio.", "invalid", 400);
   }
 
   const model = options.model ?? env.GEMINI_MODEL;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const maxOutputTokens = options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  const temperature = options.temperature ?? 0.15;
   const url = `${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   let response: Response;
@@ -104,10 +99,11 @@ export async function generateStudyMaterial(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: buildStudyMaterialPrompt(text) }] }],
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: {
-          temperature: 0.2,
+          temperature,
           responseMimeType: "application/json",
+          maxOutputTokens,
         },
       }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -115,7 +111,7 @@ export async function generateStudyMaterial(
   } catch (error) {
     const name = (error as { name?: string } | null)?.name ?? "";
     if (name === "TimeoutError" || name === "AbortError") {
-      throw new GeminiError("A geração do resumo demorou demais.", "timeout", 408);
+      throw new GeminiError("A geração do material demorou demais.", "timeout", 408);
     }
     throw new GeminiError("Falha de rede ao falar com o Gemini.", "network", 0);
   }
@@ -127,10 +123,12 @@ export async function generateStudyMaterial(
     } catch {
       detail = "";
     }
+    const retryAfter = Number(response.headers.get("retry-after"));
     throw new GeminiError(
       `Gemini respondeu ${response.status}${detail ? `: ${detail}` : ""}`,
       "http",
       response.status,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
     );
   }
 
@@ -159,12 +157,30 @@ export async function generateStudyMaterial(
   try {
     parsed = JSON.parse(extractJson(rawText));
   } catch {
+    const finishReason = readFinishReason(data);
+    if (finishReason === "MAX_TOKENS") {
+      throw new GeminiError("A resposta do Gemini foi truncada pelo limite de tokens.", "invalid", 502);
+    }
     throw new GeminiError("O Gemini não devolveu JSON válido.", "invalid", 502);
   }
 
-  const result = studyMaterialSchema.safeParse(parsed);
+  const result = options.schema.safeParse(parsed);
   if (!result.success) {
-    throw new GeminiError("O Gemini devolveu um JSON fora do formato esperado.", "invalid", 502);
+    const issues = result.error.issues
+      .slice(0, 5)
+      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+      .join(" | ");
+    logger.warn("Gemini devolveu JSON fora do formato", { label: options.label, issues });
+    throw new GeminiError(`O Gemini devolveu um JSON fora do formato esperado (${issues}).`, "invalid", 502);
   }
+
+  const usage = data.usageMetadata as Record<string, unknown> | undefined;
+  logger.info("Gemini gerou JSON", {
+    label: options.label ?? "material",
+    model,
+    promptTokens: usage?.promptTokenCount,
+    outputTokens: usage?.candidatesTokenCount,
+  });
+
   return result.data;
 }

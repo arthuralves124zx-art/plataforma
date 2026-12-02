@@ -12,13 +12,12 @@ import {
   LogOut,
   Menu,
   PenLine,
-  PlugZap,
   Search,
-  Settings2,
-  ShieldCheck,
   X,
 } from "lucide-react";
 import { Logo } from "./logo";
+import { SiteSidebar } from "./site-sidebar";
+import { SpotlightTracker } from "./ui/spotlight-card";
 import { cn } from "@/lib/cn";
 import { apiFetch, getCookie } from "@/lib/client/api";
 
@@ -32,19 +31,13 @@ const studentNav = [
   { href: "/progresso", label: "Progresso", icon: ChartNoAxesColumnIncreasing },
 ];
 
-const adminNav = [
-  { href: "/admin", label: "Visão geral", icon: ShieldCheck },
-  { href: "/admin/conteudo", label: "Conteúdo", icon: Settings2 },
-  { href: "/admin/integracoes", label: "Integrações", icon: PlugZap },
-];
-
 export function AppShell({ user, children }: { user: User; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [query, setQuery] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
-  const isAdmin = user.role === "ADMIN";
 
   async function logout() {
     setLoggingOut(true);
@@ -57,46 +50,15 @@ export function AppShell({ user, children }: { user: User; children: React.React
     }
   }
 
-  const navLink = (item: (typeof studentNav)[number]) => {
-    const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-    const Icon = item.icon;
-    return (
-      <Link
-        key={item.href}
-        href={item.href}
-        onClick={() => setMobileOpen(false)}
-        className={cn(
-          "group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition",
-          active
-            ? "bg-brand-500/12 text-white shadow-[inset_0_0_0_1px_rgba(139,112,255,.18)]"
-            : "text-ink-muted hover:bg-white/5 hover:text-ink",
-        )}
-      >
-        <Icon className={cn("h-[18px] w-[18px]", active ? "text-brand-300" : "text-ink-faint group-hover:text-brand-300")} />
-        {item.label}
-      </Link>
-    );
-  };
-
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[248px_1fr]">
-      {/* Sidebar desktop */}
-      <aside className="sticky top-0 hidden h-screen flex-col border-r border-surface-border bg-canvas/80 px-4 py-6 backdrop-blur-xl lg:flex">
-        <div className="px-2 pb-8"><Logo /></div>
-        <nav className="flex-1 space-y-1">
-          <p className="eyebrow mb-3 px-3">Estudar</p>
-          {studentNav.map(navLink)}
-          {isAdmin && (
-            <>
-              <p className="eyebrow mb-3 mt-8 px-3">Administração</p>
-              {adminNav.map(navLink)}
-            </>
-          )}
-        </nav>
-        <div className="rounded-2xl border border-brand-500/20 bg-brand-500/5 p-4">
-          <p className="text-xs font-semibold text-brand-200">Sua biblioteca privada</p>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">Assista no seu ritmo. Seu ponto é salvo automaticamente.</p>
-        </div>
+    <div
+      className="min-h-screen transition-[grid-template-columns] duration-500 ease-out lg:grid"
+      style={{ gridTemplateColumns: sidebarExpanded ? "300px minmax(0, 1fr)" : "108px minmax(0, 1fr)" }}
+    >
+      <SpotlightTracker />
+      {/* Sidebar desktop (liquid glass) */}
+      <aside className="sticky top-0 hidden h-screen shrink-0 items-start p-3 lg:flex">
+        <SiteSidebar user={user} expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} />
       </aside>
 
       <div className="flex min-w-0 flex-col">
@@ -158,7 +120,7 @@ export function AppShell({ user, children }: { user: User; children: React.React
         <main className="pb-mobile-nav mx-auto w-full max-w-[1440px] flex-1 px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8">{children}</main>
 
         <footer className="border-t border-surface-border/60 px-6 pb-24 pt-5 text-center text-xs text-ink-faint lg:pb-5">
-          Lumina · plataforma privada de estudos
+          Luminn · plataforma privada de estudos
         </footer>
       </div>
 
@@ -189,13 +151,15 @@ export function AppShell({ user, children }: { user: User; children: React.React
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <button className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setMobileOpen(false)} aria-label="Fechar menu" />
-          <div className="relative h-full w-[min(85vw,20rem)] border-r border-surface-border bg-canvas p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl animate-fade-in">
-            <div className="mb-8 flex items-center justify-between"><Logo /><button onClick={() => setMobileOpen(false)} className="grid h-10 w-10 place-items-center" aria-label="Fechar"><X className="h-5 w-5 text-ink-muted" /></button></div>
-            <nav className="space-y-1">
-              <p className="eyebrow mb-3 px-3">Estudar</p>
-              {studentNav.map(navLink)}
-              {isAdmin && <><p className="eyebrow mb-3 mt-8 px-3">Administração</p>{adminNav.map(navLink)}</>}
-            </nav>
+          <div className="relative h-full w-[min(92vw,20rem)] animate-fade-in p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            <SiteSidebar user={user} mobile onNavigated={() => setMobileOpen(false)} />
+            <button
+              onClick={() => setMobileOpen(false)}
+              className="absolute right-5 top-5 z-10 grid h-9 w-9 place-items-center rounded-xl border border-surface-border bg-surface/80 text-ink-muted backdrop-blur transition hover:text-ink"
+              aria-label="Fechar menu"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
         </div>
       )}

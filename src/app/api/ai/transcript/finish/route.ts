@@ -1,19 +1,25 @@
 import type { NextRequest } from "next/server";
 import { requireCsrf, requireUser } from "@/lib/auth";
 import { assertAiAssistantEnabled } from "@/lib/ai/flags";
-import { GeminiError, generateStudyMaterial } from "@/lib/ai/gemini";
+import { GeminiError } from "@/lib/ai/gemini";
 import { consumeRateLimit, tryAcquireTranscriptionSlot } from "@/lib/ai/limits";
+import { MATERIAL_PIPELINE_VERSION, type MaterialContext } from "@/lib/ai/material-schema";
+import { generateStudyMaterial } from "@/lib/ai/pipeline";
 import { finishTranscriptSchema } from "@/lib/ai/schemas";
 import {
+  getLessonMeta,
   getLock,
-  getMaterial,
-  getTranscript,
+  getTranscriptBundle,
+  isMaterialStale,
+  markMaterialFailed,
+  markMaterialGenerating,
   releaseLock,
   saveMaterial,
   serializeMaterial,
   touchLock,
   updateTranscript,
 } from "@/lib/ai/store";
+import { computeTranscriptHash } from "@/lib/ai/timestamps";
 import { env } from "@/lib/env";
 import { ApiError, handleApiError, json, parseBody } from "@/lib/http";
 
@@ -25,7 +31,7 @@ function shortError(message: string): string {
 }
 
 /**
- * Finaliza a transcrição e gera o material de estudo via Gemini (chamada única).
+ * Finaliza a transcrição e gera a apostila didática (análise + produção).
  * Sem GEMINI_API_KEY o material fica pendente e o status vira partial.
  */
 export async function POST(request: NextRequest) {
@@ -36,15 +42,19 @@ export async function POST(request: NextRequest) {
     const user = await requireUser(request);
     const input = await parseBody(request, finishTranscriptSchema);
 
-    const transcript = await getTranscript(input.lessonId);
+    const { transcript, segments, material } = await getTranscriptBundle(input.lessonId);
     if (!transcript || transcript.id !== input.sessionId) {
       throw new ApiError(404, "Sessão de transcrição inválida.");
     }
 
-    const material = await getMaterial(input.lessonId);
-    if (transcript.status === "completed" && material?.status === "completed") {
+    const currentHash = computeTranscriptHash(transcript.textFull ?? "", segments);
+    if (
+      transcript.status === "completed" &&
+      material?.status === "completed" &&
+      !isMaterialStale(material, currentHash)
+    ) {
       return json(
-        { cached: true, status: "completed", material: material ? serializeMaterial(material) : null },
+        { cached: true, status: "completed", stale: false, material: serializeMaterial(material) },
         200,
         { "Cache-Control": "no-store" },
       );
@@ -65,7 +75,7 @@ export async function POST(request: NextRequest) {
 
     releaseSlot = tryAcquireTranscriptionSlot();
     if (!releaseSlot) {
-      throw new ApiError(429, "Muitas transcrições em andamento. Aguarde e tente novamente.");
+      throw new ApiError(429, "Muitos processamentos em andamento. Aguarde e tente novamente.");
     }
 
     await updateTranscript(input.lessonId, { status: "finalizing" });
@@ -74,18 +84,12 @@ export async function POST(request: NextRequest) {
     if (!env.GEMINI_API_KEY) {
       const message = "GEMINI_API_KEY não configurada.";
       await updateTranscript(input.lessonId, { status: "partial", lastError: message });
-      await saveMaterial({
-        lessonId: input.lessonId,
-        transcriptId: transcript.id,
-        model: env.GEMINI_MODEL,
-        status: "pending",
-        material: null,
-      });
+      await markMaterialFailed(input.lessonId, message, env.GEMINI_MODEL);
       await releaseLock({ lessonId: input.lessonId, lockedBy: user.id, status: "idle" });
       releaseSlot();
       releaseSlot = null;
       return json(
-        { status: "partial", reason: "missing_gemini_key", material: null },
+        { status: "partial", stale: false, reason: "missing_gemini_key", material: null },
         200,
         { "Cache-Control": "no-store" },
       );
@@ -95,39 +99,54 @@ export async function POST(request: NextRequest) {
     if (!fullText) {
       const message = "Transcrição vazia; nada para resumir.";
       await updateTranscript(input.lessonId, { status: "partial", lastError: message });
-      await saveMaterial({
-        lessonId: input.lessonId,
-        transcriptId: transcript.id,
-        model: env.GEMINI_MODEL,
-        status: "pending",
-        material: null,
-      });
+      await markMaterialFailed(input.lessonId, message, env.GEMINI_MODEL);
       await releaseLock({ lessonId: input.lessonId, lockedBy: user.id, status: "idle" });
       releaseSlot();
       releaseSlot = null;
       return json(
-        { status: "partial", reason: "empty_transcript", material: null },
+        { status: "partial", stale: false, reason: "empty_transcript", material: null },
         200,
         { "Cache-Control": "no-store" },
       );
     }
 
-    await saveMaterial({
+    const lesson = await getLessonMeta(input.lessonId);
+    if (!lesson) throw new ApiError(404, "Aula não encontrada.");
+
+    await markMaterialGenerating({
       lessonId: input.lessonId,
       transcriptId: transcript.id,
       model: env.GEMINI_MODEL,
-      status: "generating",
-      material: null,
+      generatedById: user.id,
     });
 
     try {
-      const studyMaterial = await generateStudyMaterial(fullText, { model: env.GEMINI_MODEL });
+      const context: MaterialContext = {
+        lessonTitle: lesson.title,
+        lessonDurationSec: lesson.durationSec,
+        transcriptId: transcript.id,
+        transcriptText: fullText,
+        segments: segments.map((segment) => ({
+          id: segment.id,
+          seq: segment.seq,
+          startSec: segment.startSec,
+          endSec: segment.endSec,
+          text: segment.text,
+        })),
+      };
+
+      const result = await generateStudyMaterial(context, { model: env.GEMINI_MODEL });
       const saved = await saveMaterial({
         lessonId: input.lessonId,
         transcriptId: transcript.id,
         model: env.GEMINI_MODEL,
         status: "completed",
-        material: studyMaterial,
+        material: result.material,
+        analysis: result.analysis,
+        transcriptHash: result.material.meta.transcriptHash,
+        pipelineVersion: MATERIAL_PIPELINE_VERSION,
+        generatedById: user.id,
+        lastError: null,
       });
       await updateTranscript(input.lessonId, {
         status: "completed",
@@ -137,7 +156,7 @@ export async function POST(request: NextRequest) {
       await releaseLock({ lessonId: input.lessonId, lockedBy: user.id, status: "idle" });
 
       return json(
-        { status: "completed", material: serializeMaterial(saved) },
+        { status: "completed", stale: false, material: serializeMaterial(saved) },
         200,
         { "Cache-Control": "no-store" },
       );
@@ -150,13 +169,7 @@ export async function POST(request: NextRequest) {
         status: definitive ? "failed" : "partial",
         lastError: message,
       });
-      await saveMaterial({
-        lessonId: input.lessonId,
-        transcriptId: transcript.id,
-        model: env.GEMINI_MODEL,
-        status: definitive ? "failed" : "pending",
-        material: null,
-      });
+      await markMaterialFailed(input.lessonId, message, env.GEMINI_MODEL);
       await releaseLock({
         lessonId: input.lessonId,
         lockedBy: user.id,
@@ -165,13 +178,13 @@ export async function POST(request: NextRequest) {
       });
 
       if (geminiError?.kind === "config") {
-        throw new ApiError(503, "Resumo indisponível: GEMINI_API_KEY não configurada.");
+        throw new ApiError(503, "Material indisponível: GEMINI_API_KEY não configurada.");
       }
       if (geminiError?.status === 429) {
         throw new ApiError(429, "Cota gratuita atingida. Tente novamente mais tarde.");
       }
       if (geminiError?.kind === "timeout") {
-        throw new ApiError(504, "A geração do resumo demorou demais. Tente novamente.");
+        throw new ApiError(504, "A geração do material demorou demais. Tente novamente.");
       }
       throw new ApiError(502, message);
     }

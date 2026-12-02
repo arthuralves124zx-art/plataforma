@@ -1,8 +1,9 @@
 import type { Metadata, Viewport } from "next";
+import "katex/dist/katex.min.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "Lumina — Plataforma de estudos", template: "%s · Lumina" },
+  title: { default: "Luminn — Plataforma de estudos", template: "%s · Luminn" },
   description: "Sua sala de aula privada: aulas em vídeo organizadas, progresso salvo e streaming seguro.",
   robots: { index: false, follow: false },
 };

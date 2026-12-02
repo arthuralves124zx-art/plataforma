@@ -5,6 +5,18 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // Tokens semânticos no padrão shadcn/ui, mapeados para a paleta Luminn.
+        background: "#08090d",
+        foreground: "#f3f4f8",
+        border: "#242936",
+        input: "#242936",
+        ring: "#8b70ff",
+        primary: { DEFAULT: "#7355f6", foreground: "#ffffff" },
+        secondary: { DEFAULT: "#151822", foreground: "#f3f4f8" },
+        destructive: { DEFAULT: "#ef4444", foreground: "#ffffff" },
+        muted: { DEFAULT: "#151822", foreground: "#9ba1b3" },
+        accent: { DEFAULT: "#1b1f2b", foreground: "#f3f4f8" },
+        card: { DEFAULT: "#101219", foreground: "#f3f4f8" },
         canvas: "#08090d",
         surface: {
           DEFAULT: "#101219",

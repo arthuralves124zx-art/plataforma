@@ -2,7 +2,14 @@ import type { NextRequest } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { assertAiAssistantEnabled } from "@/lib/ai/flags";
 import { lessonIdSchema } from "@/lib/ai/schemas";
-import { getTranscriptBundle, lessonExists, parseCoverageJson, serializeMaterial } from "@/lib/ai/store";
+import {
+  getTranscriptBundle,
+  isMaterialStale,
+  lessonExists,
+  parseCoverageJson,
+  serializeMaterial,
+} from "@/lib/ai/store";
+import { computeTranscriptHash } from "@/lib/ai/timestamps";
 import { ApiError, handleApiError, json } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -25,14 +32,17 @@ export async function GET(request: NextRequest) {
 
     const { transcript, segments, material } = await getTranscriptBundle(lessonId);
     const noStore = { "Cache-Control": "no-store" };
+    const currentHash = computeTranscriptHash(transcript?.textFull ?? "", segments);
+    const stale = material?.status === "completed" ? isMaterialStale(material, currentHash) : false;
 
     if (!transcript) {
-      return json({ status: "idle", transcript: null, segments: [], material: null }, 200, noStore);
+      return json({ status: "idle", stale: false, transcript: null, segments: [], material: null }, 200, noStore);
     }
 
     return json(
       {
         status: transcript.status,
+        stale,
         transcript: {
           id: transcript.id,
           lessonId: transcript.lessonId,
@@ -48,6 +58,7 @@ export async function GET(request: NextRequest) {
           completedAt: transcript.completedAt,
         },
         segments: segments.map((segment) => ({
+          id: segment.id,
           seq: segment.seq,
           startSec: segment.startSec,
           endSec: segment.endSec,

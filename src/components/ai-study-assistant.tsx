@@ -4,15 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Captions,
-  FileText,
   GraduationCap,
-  Layers,
-  Lightbulb,
-  ListChecks,
   Loader2,
   Play,
-  ScrollText,
-  Sigma,
   Sparkles,
 } from "lucide-react";
 import { ApiRequestError, apiFetch, formatTime } from "@/lib/client/api";
@@ -28,32 +22,18 @@ import {
 } from "@/lib/ai-capture";
 import { Badge, Button, Card } from "./ui";
 import { cn } from "@/lib/cn";
+import { MaterialPanel } from "./study-material/material-panel";
+import type {
+  MaterialResponse,
+  StudyMaterialView,
+  TranscriptBundleResponse,
+  TranscriptSegmentView,
+} from "./study-material/material-types";
 
-type TranscriptSegment = {
-  seq: number;
-  startSec: number;
-  endSec: number;
-  text: string;
-  isFinal?: boolean;
-};
+type StudyMaterial = StudyMaterialView;
 
-type StudyMaterial = {
-  id: string;
-  lessonId: string;
-  status: string;
-  model: string;
-  summary: string | null;
-  concepts: { term: string; definition: string }[] | null;
-  formulas: { name: string; expression: string; when: string }[] | null;
-  examPoints: string[] | null;
-  review: string[] | null;
-  flashcards: { front: string; back: string }[] | null;
-};
-
-type BundleResponse = {
-  status: string;
-  segments: TranscriptSegment[] | null;
-  material: StudyMaterial | null;
+type BundleResponse = TranscriptBundleResponse & {
+  segments: TranscriptSegmentView[] | null;
 };
 
 type StartResponse = {
@@ -76,6 +56,7 @@ type FinishResponse = {
   cached?: boolean;
   status: string;
   reason?: string;
+  stale?: boolean;
   material: StudyMaterial | null;
 };
 
@@ -95,17 +76,6 @@ type CapturableVideo = HTMLVideoElement & {
   captureStream?: () => MediaStream;
   mozCaptureStream?: () => MediaStream;
 };
-
-const MATERIAL_TABS = [
-  { id: "summary", label: "Resumo", icon: FileText },
-  { id: "concepts", label: "Conceitos", icon: Lightbulb },
-  { id: "formulas", label: "Fórmulas", icon: Sigma },
-  { id: "examPoints", label: "Pontos para provas", icon: ListChecks },
-  { id: "review", label: "Revisão", icon: ScrollText },
-  { id: "flashcards", label: "Flashcards", icon: Layers },
-] as const;
-
-type MaterialTab = (typeof MATERIAL_TABS)[number]["id"];
 
 const SEEK_NOTICE = "Você pulou um trecho. O pedaço em andamento foi descartado; parte do salto pode não aparecer na transcrição.";
 const DEFAULT_CHUNK_SEC = 30;
@@ -149,9 +119,22 @@ function startErrorMessage(error: ApiRequestError): string {
   return error.message || "Não foi possível iniciar o assistente.";
 }
 
+function updateMaterialErrorMessage(error: unknown): string {
+  if (error instanceof ApiRequestError) {
+    if (error.status === 401) return "Sessão expirada. Entre novamente para atualizar o material.";
+    if (error.status === 409) return error.message || "O material já está sendo processado. Tente novamente em instantes.";
+    if (error.status === 429) return RATE_LIMIT_MESSAGE;
+    if (error.status === 503) return error.message;
+    if (error.status === 504) return "A geração demorou demais. Tente novamente.";
+    if (error.status >= 500) return "Não foi possível atualizar o material agora. Tente novamente em instantes.";
+    return error.message;
+  }
+  return error instanceof Error ? error.message : "Não foi possível atualizar o material.";
+}
+
 function finishNotice(reason?: string): string {
   if (reason === "missing_gemini_key") {
-    return "Transcrição salva. O resumo fica pendente porque a chave do Gemini não está configurada neste ambiente.";
+    return "Transcrição salva. O material fica pendente porque a chave do Gemini não está configurada neste ambiente.";
   }
   if (reason === "empty_transcript") {
     return "Nenhuma fala foi detectada nesta aula, então o material não pôde ser gerado.";
@@ -159,17 +142,32 @@ function finishNotice(reason?: string): string {
   return "Transcrição salva, mas o material de estudo ainda não está completo.";
 }
 
-function mergeSegment(list: TranscriptSegment[], next: TranscriptSegment): TranscriptSegment[] {
+function mergeSegment(list: TranscriptSegmentView[], next: TranscriptSegmentView): TranscriptSegmentView[] {
   const existing = list.findIndex((item) => item.seq === next.seq);
   const updated = existing >= 0 ? list.map((item, index) => (index === existing ? next : item)) : [...list, next];
   return updated.sort((a, b) => a.seq - b.seq);
 }
 
+function formatMaterialDate(material: StudyMaterial): string {
+  const generated = material.meta?.generatedAt ? new Date(material.meta.generatedAt) : null;
+  // Materiais legados usam a época Unix como sentinela; nesse caso mostramos a data real de atualização.
+  const isLegacySentinel = generated ? generated.getTime() <= 0 : true;
+  const date = isLegacySentinel ? new Date(material.updatedAt) : generated;
+  if (!date || Number.isNaN(date.getTime()) || date.getTime() <= 0) return "Material salvo";
+  return `Gerada em ${date.toLocaleString("pt-BR")}`;
+}
+
+function hasMaterialContent(material: StudyMaterial | null | undefined): material is StudyMaterial {
+  return Boolean(material && (material.summary || material.mindMap || material.concepts?.length));
+}
+
 export function AiStudyAssistant({
   lessonId,
+  lessonTitle,
   videoRef,
 }: {
   lessonId: string;
+  lessonTitle: string;
   videoRef: React.RefObject<HTMLVideoElement | null>;
 }) {
   const [supportIssue, setSupportIssue] = useState<string | null>(null);
@@ -177,13 +175,13 @@ export function AiStudyAssistant({
   const [starting, setStarting] = useState(false);
   const [active, setActive] = useState(false);
   const [status, setStatus] = useState<CaptureStatus>("idle");
-  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
+  const [segments, setSegments] = useState<TranscriptSegmentView[]>([]);
   const [material, setMaterial] = useState<StudyMaterial | null>(null);
+  const [stale, setStale] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(0);
-  const [tab, setTab] = useState<MaterialTab>("summary");
-  const [revealed, setRevealed] = useState<Record<number, boolean>>({});
 
   const sessionIdRef = useRef<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -220,11 +218,21 @@ export function AiStudyAssistant({
     }
   }
 
+  function applyBundle(data: BundleResponse) {
+    if (Array.isArray(data.segments)) setSegments(data.segments);
+    if (hasMaterialContent(data.material)) setMaterial(data.material);
+    setStale(Boolean(data.stale));
+    if (data.material?.status === "completed" && !data.stale) {
+      setStatus("completed");
+    } else if (data.material?.status === "generating") {
+      setStatus("partial");
+    }
+  }
+
   async function refreshBundle() {
     try {
       const data = await apiFetch<BundleResponse>(`/api/ai/transcript?lessonId=${encodeURIComponent(lessonId)}`);
-      if (Array.isArray(data.segments)) setSegments(data.segments);
-      if (data.material && data.material.status === "completed") setMaterial(data.material);
+      applyBundle(data);
     } catch {
       // O material principal já foi exibido pelo finish; a releitura é best-effort.
     }
@@ -290,8 +298,6 @@ export function AiStudyAssistant({
       let bestEffort = false;
       let stopped = false;
       try {
-        // A sessão pode ter sido encerrada/trocada enquanto este envio esperava
-        // na fila (409, conclusão ou rate limit).
         if (!sessionIdRef.current || !activeRef.current || rateLimitedRef.current) return;
         const audioBase64 = await blobToBase64(blob);
         if (!audioBase64) throw new Error("O trecho de áudio ficou vazio. Ele não foi enviado.");
@@ -310,8 +316,6 @@ export function AiStudyAssistant({
         const sendChunk = () => {
           const body = buildBody();
           const payloadBytes = new TextEncoder().encode(body).length;
-          // Acima de ~60 KiB o navegador rejeita keepalive. Enviamos sem ele e
-          // aceitamos perder os últimos segundos se a página descarregar.
           bestEffort = unloadRef.current && !canUseKeepalive(payloadBytes);
           return apiFetch<ChunkResponse>("/api/ai/transcript/chunk", {
             method: "POST",
@@ -326,8 +330,6 @@ export function AiStudyAssistant({
             try {
               return await sendChunk();
             } catch (err) {
-              // 409 em chunk normalmente significa lock expirado. Re-adquire a
-              // sessão UMA vez e reenvia o mesmo seq (upsert idempotente).
               if (err instanceof ApiRequestError && err.status === 409 && !reacquired) {
                 reacquired = true;
                 const outcome = await reacquireSession();
@@ -350,6 +352,7 @@ export function AiStudyAssistant({
         if (data.text && data.text.trim()) {
           setSegments((current) =>
             mergeSegment(current, {
+              id: data.segmentId,
               seq: chunk.seq,
               startSec: chunk.startSec,
               endSec: chunk.endSec,
@@ -489,7 +492,6 @@ export function AiStudyAssistant({
     stopReasonRef.current = reason;
     if (discard) discardRef.current = true;
     if (recorder.state === "inactive") {
-      // stop() já foi pedido; só atualizamos a intenção para o onstop.
       return;
     }
     try {
@@ -520,10 +522,11 @@ export function AiStudyAssistant({
           keepalive: unloadRef.current,
         });
 
+        if (data.material) setMaterial(data.material);
+        setStale(Boolean(data.stale));
         if (data.status === "completed" && data.material) {
-          setMaterial(data.material);
           setStatus("completed");
-          setNotice("Material de estudos pronto.");
+          setNotice("Apostila gerada com resumo, conceitos, fórmulas, mapa mental e flashcards.");
         } else {
           setStatus("partial");
           setNotice(finishNotice(data.reason));
@@ -561,9 +564,6 @@ export function AiStudyAssistant({
   async function activate() {
     if (startingRef.current || activeRef.current) return;
     startingRef.current = true;
-    // O try/finally externo garante que startingRef volte a false em TODOS os
-    // caminhos, inclusive nos retornos antecipados (supportIssue/player ausente)
-    // e em exceções, sem deixar o botão travado.
     try {
       setShowConsent(false);
       setError("");
@@ -643,14 +643,42 @@ export function AiStudyAssistant({
     }
   }
 
+  /** Salta para o momento real da aula respeitando o estado do player. */
   function jumpTo(seconds: number) {
     const video = videoRef.current;
-    if (!video) return;
-    video.currentTime = Math.max(0, seconds);
-    void video.play().catch(() => {});
+    if (!video || !Number.isFinite(seconds)) {
+      setNotice("O player ainda não está disponível. Aguarde o vídeo carregar.");
+      return;
+    }
+    const wasPlaying = !video.paused && !video.ended;
+    const max = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : seconds;
+    video.currentTime = Math.max(0, Math.min(max, seconds));
+    if (wasPlaying) void video.play().catch(() => {});
   }
 
-  // Mantém as referências de função atualizadas para listeners/onstop antigos.
+  async function updateMaterial() {
+    if (updating) return;
+    setUpdating(true);
+    setError("");
+    setNotice("");
+    try {
+      const data = await apiFetch<MaterialResponse>("/api/ai/material", {
+        method: "POST",
+        body: JSON.stringify({ lessonId }),
+      });
+      if (data.material) setMaterial(data.material);
+      setStale(Boolean(data.stale));
+      if (data.status === "completed") {
+        setStatus("completed");
+        setNotice("Material atualizado com a transcrição atual.");
+      }
+    } catch (err) {
+      setError(updateMaterialErrorMessage(err));
+    } finally {
+      setUpdating(false);
+    }
+  }
+
   useEffect(() => {
     startChunkRef.current = startChunk;
     stopRecorderRef.current = stopRecorder;
@@ -669,16 +697,11 @@ export function AiStudyAssistant({
         const data = await apiFetch<BundleResponse>(`/api/ai/transcript?lessonId=${encodeURIComponent(lessonId)}`);
         if (cancelled) return;
         if (Array.isArray(data.segments)) setSegments(data.segments);
-        if (data.material && data.material.status === "completed") {
-          setMaterial(data.material);
-          setStatus("completed");
-          return;
-        }
+        if (hasMaterialContent(data.material)) setMaterial(data.material);
+        setStale(Boolean(data.stale));
         if (data.status === "completed") {
           setStatus("completed");
         } else if (data.status !== "idle" && Array.isArray(data.segments) && data.segments.length > 0) {
-          // A mensagem de transcrição parcial fica no parágrafo contextual abaixo
-          // do botão (fora do consentimento) para não duplicar o aviso.
           setStatus("partial");
         }
       } catch {
@@ -746,8 +769,6 @@ export function AiStudyAssistant({
     const onVisibility = () => {
       if (document.visibilityState !== "hidden" || !activeRef.current) return;
       const recorder = recorderRef.current;
-      // Checkpoint: fecha e envia o trecho atual; se o vídeo seguir tocando,
-      // o onstop reabre a gravação em outro trecho.
       if (recorder && recorder.state === "recording" && !video.paused) {
         stopRecorderRef.current("rotate", false);
       }
@@ -788,7 +809,6 @@ export function AiStudyAssistant({
     };
   }, [active, videoRef]);
 
-  // Abandono real (sair da página/trocar de aula): fecha e tenta finalizar.
   useEffect(() => {
     return () => {
       if (activeRef.current) {
@@ -801,17 +821,19 @@ export function AiStudyAssistant({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const continuing = status === "partial" && !material;
-  const canActivate = !active && !material && (status === "idle" || status === "error" || status === "partial");
-  const statusTone = status === "completed"
-    ? "green"
-    : status === "partial"
-      ? "amber"
-      : status === "error"
-        ? "red"
-        : status === "recording"
-          ? "aqua"
-          : "neutral";
+  const continuing = status === "partial" && !hasMaterialContent(material);
+  const canActivate = !active && !hasMaterialContent(material) && (status === "idle" || status === "error" || status === "partial");
+  const statusTone = stale
+    ? "amber"
+    : status === "completed"
+      ? "green"
+      : status === "partial"
+        ? "amber"
+        : status === "error"
+          ? "red"
+          : status === "recording"
+            ? "aqua"
+            : "neutral";
 
   return (
     <Card className="overflow-hidden" aria-live="polite">
@@ -834,11 +856,11 @@ export function AiStudyAssistant({
               )}
             </h2>
             <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
-              Transcreve a aula enquanto o vídeo toca e monta resumo, conceitos, fórmulas e flashcards.
+              Transforma a videoaula em uma apostila: resumo, conceitos, fórmulas, mapa mental, revisão e flashcards — com links para o vídeo.
             </p>
           </div>
         </div>
-        <StatusBadge status={status} active={active} pending={pending} tone={statusTone} />
+        <StatusBadge status={status} active={active} pending={pending} tone={statusTone} stale={stale && hasMaterialContent(material)} />
       </div>
 
       <div className="space-y-4 p-4">
@@ -884,9 +906,10 @@ export function AiStudyAssistant({
               </p>
             )}
             <p className="mt-2 text-xs leading-relaxed text-amber-100/85">
-              O áudio desta aula será enviado a serviços externos no modo gratuito: Groq para transcrever o
-              áudio e Google Gemini para gerar o resumo. Use apenas com conteúdo de estudo que não seja
-              confidencial. Você pode encerrar a qualquer momento; o que já foi transcrito continua salvo.
+              O áudio desta aula será enviado a serviços externos no modo gratuito: Groq para transcrever e Google
+              Gemini para analisar o conteúdo em duas etapas (análise dos assuntos + produção da apostila). Use apenas
+              com conteúdo de estudo que não seja confidencial. Você pode encerrar a qualquer momento; o que já foi
+              transcrito continua salvo.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => void activate()} loading={starting}>
@@ -904,7 +927,7 @@ export function AiStudyAssistant({
             <Badge tone={statusTone}>
               {pending > 0 && <Loader2 className="h-3 w-3 animate-spin" />}
               {status === "finishing"
-                ? "Gerando material…"
+                ? "Analisando a aula e gerando a apostila…"
                 : pending > 0
                   ? `Processando ${pending} trecho${pending > 1 ? "s" : ""}…`
                   : status === "recording"
@@ -913,12 +936,7 @@ export function AiStudyAssistant({
                       ? "Pausado junto com o vídeo"
                       : "Transcrição ativa"}
             </Badge>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={stopAndFinish}
-              disabled={status === "finishing"}
-            >
+            <Button size="sm" variant="ghost" onClick={stopAndFinish} disabled={status === "finishing"}>
               Encerrar e gerar material
             </Button>
           </div>
@@ -926,12 +944,12 @@ export function AiStudyAssistant({
 
         {active && (
           <p className="text-[11px] leading-relaxed text-ink-faint">
-            Pausar o vídeo pausa o envio. Ao pular um trecho, o pedaço em andamento é descartado para não
-            gravar áudio com horário errado. Ao terminar o vídeo, o material é gerado automaticamente.
+            Pausar o vídeo pausa o envio. Ao pular um trecho, o pedaço em andamento é descartado para não gravar
+            áudio com horário errado. Ao terminar o vídeo, a apostila é gerada automaticamente.
           </p>
         )}
 
-        {!active && status === "partial" && !material && !showConsent && (
+        {!active && status === "partial" && !hasMaterialContent(material) && !showConsent && (
           <p className="text-xs leading-relaxed text-ink-muted">
             A transcrição desta aula ficou parcial. O conteúdo já salvo aparece abaixo; use “Continuar
             transcrição” para complementá-lo a partir do próximo trecho, sem apagar o que já existe.
@@ -977,33 +995,27 @@ export function AiStudyAssistant({
           </div>
         )}
 
-        {material && (
-          <div>
-            <div className="mb-3 flex flex-wrap gap-1.5 border-t border-surface-border pt-4">
-              {MATERIAL_TABS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition",
-                      tab === item.id
-                        ? "border-brand-500/50 bg-brand-500/15 text-brand-200"
-                        : "border-surface-border text-ink-muted hover:border-brand-500/30 hover:text-ink",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5" /> {item.label}
-                  </button>
-                );
-              })}
+        {hasMaterialContent(material) && (
+          <div className="border-t border-surface-border pt-4">
+            <div className="mb-3">
+              <h3 className="font-display text-sm font-bold text-ink">Apostila da aula</h3>
+              <p className="mt-0.5 text-[11px] text-ink-muted">
+                {formatMaterialDate(material)}
+                {material.model ? ` · ${material.model}` : ""}
+              </p>
             </div>
-            <MaterialSection material={material} tab={tab} revealed={revealed} setRevealed={setRevealed} />
+            <MaterialPanel
+              material={material}
+              lessonTitle={lessonTitle}
+              stale={stale}
+              updating={updating}
+              onUpdate={() => void updateMaterial()}
+              onSeek={jumpTo}
+            />
           </div>
         )}
 
-        {status === "completed" && !material && (
+        {status === "completed" && !hasMaterialContent(material) && (
           <p className="text-xs text-ink-muted">
             O material desta aula já foi gerado, mas não foi retornado pelo servidor. Recarregue a página.
           </p>
@@ -1018,14 +1030,19 @@ function StatusBadge({
   active,
   pending,
   tone,
+  stale,
 }: {
   status: CaptureStatus;
   active: boolean;
   pending: number;
   tone: "brand" | "aqua" | "green" | "amber" | "red" | "neutral";
+  stale: boolean;
 }) {
   if (!active && status === "idle") {
     return <Badge tone="neutral">Opcional</Badge>;
+  }
+  if (stale) {
+    return <Badge tone="amber">Desatualizado</Badge>;
   }
   const label = pending > 0
     ? "Processando…"
@@ -1036,9 +1053,9 @@ function StatusBadge({
         : status === "paused"
           ? "Pausado"
           : status === "finishing"
-            ? "Gerando material…"
+            ? "Gerando apostila…"
             : status === "completed"
-              ? "Material pronto"
+              ? "Apostila pronta"
               : status === "partial"
                 ? "Parcial"
                 : status === "error"
@@ -1049,128 +1066,5 @@ function StatusBadge({
       {(pending > 0 || status === "finishing" || status === "starting") && <Loader2 className="h-3 w-3 animate-spin" />}
       {label}
     </Badge>
-  );
-}
-
-function EmptySection({ children }: { children: string }) {
-  return <p className="text-xs text-ink-muted">{children}</p>;
-}
-
-function MaterialSection({
-  material,
-  tab,
-  revealed,
-  setRevealed,
-}: {
-  material: StudyMaterial;
-  tab: MaterialTab;
-  revealed: Record<number, boolean>;
-  setRevealed: React.Dispatch<React.SetStateAction<Record<number, boolean>>>;
-}) {
-  if (tab === "summary") {
-    return material.summary ? (
-      <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{material.summary}</p>
-    ) : (
-      <EmptySection>O resumo não foi retornado.</EmptySection>
-    );
-  }
-
-  if (tab === "concepts") {
-    const concepts = material.concepts ?? [];
-    return concepts.length === 0 ? (
-      <EmptySection>Nenhum conceito destacado nesta aula.</EmptySection>
-    ) : (
-      <dl className="space-y-2.5">
-        {concepts.map((concept) => (
-          <div key={`${concept.term}-${concept.definition.slice(0, 24)}`} className="rounded-xl border border-surface-border bg-canvas/40 p-3">
-            <dt className="text-xs font-bold text-brand-200">{concept.term}</dt>
-            <dd className="mt-1 text-xs leading-relaxed text-ink">{concept.definition}</dd>
-          </div>
-        ))}
-      </dl>
-    );
-  }
-
-  if (tab === "formulas") {
-    const formulas = material.formulas ?? [];
-    return formulas.length === 0 ? (
-      <EmptySection>Nenhuma fórmula destacada nesta aula.</EmptySection>
-    ) : (
-      <div className="space-y-2.5">
-        {formulas.map((formula) => (
-          <div key={`${formula.name}-${formula.expression.slice(0, 24)}`} className="rounded-xl border border-surface-border bg-canvas/40 p-3">
-            <p className="text-xs font-bold text-brand-200">{formula.name}</p>
-            <code className="mt-1.5 block overflow-x-auto rounded-lg bg-black/30 px-3 py-2 text-xs text-aqua-200">
-              {formula.expression}
-            </code>
-            {formula.when && <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">{formula.when}</p>}
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (tab === "examPoints") {
-    const points = material.examPoints ?? [];
-    return points.length === 0 ? (
-      <EmptySection>Nenhum ponto de prova destacado.</EmptySection>
-    ) : (
-      <ul className="space-y-2">
-        {points.map((point) => (
-          <li key={point} className="flex items-start gap-2 text-xs leading-relaxed text-ink">
-            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400" />
-            {point}
-          </li>
-        ))}
-      </ul>
-    );
-  }
-
-  if (tab === "review") {
-    const review = material.review ?? [];
-    return review.length === 0 ? (
-      <EmptySection>Nenhuma sugestão de revisão.</EmptySection>
-    ) : (
-      <ol className="space-y-2">
-        {review.map((item, index) => (
-          <li key={`${index}-${item.slice(0, 24)}`} className="flex items-start gap-2 text-xs leading-relaxed text-ink">
-            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand-500/15 text-[10px] font-bold text-brand-200">
-              {index + 1}
-            </span>
-            {item}
-          </li>
-        ))}
-      </ol>
-    );
-  }
-
-  const flashcards = material.flashcards ?? [];
-  return flashcards.length === 0 ? (
-    <EmptySection>Nenhum flashcard gerado.</EmptySection>
-  ) : (
-    <div className="grid gap-2 sm:grid-cols-2">
-      {flashcards.map((card, index) => {
-        const open = Boolean(revealed[index]);
-        return (
-          <button
-            key={`${index}-${card.front.slice(0, 24)}`}
-            type="button"
-            onClick={() => setRevealed((current) => ({ ...current, [index]: !open }))}
-            className={cn(
-              "min-h-24 rounded-xl border p-3 text-left transition",
-              open ? "border-brand-500/40 bg-brand-500/10" : "border-surface-border bg-canvas/40 hover:border-brand-500/30",
-            )}
-            aria-expanded={open}
-          >
-            <p className="text-xs font-semibold text-ink">{card.front}</p>
-            {open ? (
-              <p className="mt-2 text-xs leading-relaxed text-brand-100">{card.back}</p>
-            ) : (
-              <p className="mt-2 text-[10px] uppercase tracking-wide text-ink-faint">Toque para revelar</p>
-            )}
-          </button>
-        );
-      })}
-    </div>
   );
 }

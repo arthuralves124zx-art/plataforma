@@ -1,18 +1,71 @@
+"use client";
+
+import { useId } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
 
+function LogoMark({ className }: { className?: string }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const gradientId = `luminn-tile-gradient-${uid}`;
+  const haloId = `luminn-tile-halo-${uid}`;
+
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      aria-hidden="true"
+      focusable="false"
+      className={cn("shrink-0 overflow-visible", className)}
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#4F56F6" />
+          <stop offset="100%" stopColor="#7B2BEA" />
+        </linearGradient>
+        <filter id={haloId} x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur stdDeviation="3" />
+        </filter>
+      </defs>
+      <rect
+        x="4"
+        y="4"
+        width="40"
+        height="40"
+        rx="12"
+        fill={`url(#${gradientId})`}
+        opacity="0.5"
+        filter={`url(#${haloId})`}
+      />
+      <rect x="4" y="4" width="40" height="40" rx="12" fill={`url(#${gradientId})`} />
+      <rect
+        x="15.5"
+        y="15.5"
+        width="17"
+        height="17"
+        rx="2.8"
+        transform="rotate(45 24 24)"
+        fill="none"
+        stroke="#fff"
+        strokeWidth="2.9"
+      />
+    </svg>
+  );
+}
+
 export function Logo({ compact = false, className }: { compact?: boolean; className?: string }) {
   return (
-    <Link href="/dashboard" className={cn("group inline-flex items-center gap-3", className)} aria-label="Lumina — início">
-      <span className="relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-xl bg-brand-gradient shadow-[0_6px_20px_-6px_rgba(139,112,255,.9)]">
-        <span className="absolute h-4 w-4 rotate-45 rounded-[4px] border-2 border-white/90" />
-        <span className="absolute h-1.5 w-1.5 rounded-full bg-white" />
-      </span>
+    <Link
+      href="/dashboard"
+      aria-label="Luminn — início"
+      className={cn("group inline-flex items-center", className)}
+    >
+      <LogoMark className={compact ? "h-8 w-8" : "h-9 w-9"} />
       {!compact && (
-        <span className="leading-none">
-          <span className="block font-display text-[17px] font-extrabold tracking-[0.18em] text-white">LUMINA</span>
-          <span className="mt-1 block text-[9px] font-semibold uppercase tracking-[0.28em] text-ink-faint">estudos</span>
-        </span>
+        <>
+          <span aria-hidden="true" className="ml-2.5 mr-3 h-9 w-px bg-white/30" />
+          <span className="font-display text-[19px] font-medium leading-none tracking-[-0.02em] text-white">
+            Luminn
+          </span>
+        </>
       )}
     </Link>
   );

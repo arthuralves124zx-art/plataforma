@@ -1,15 +1,19 @@
-# Assistente de estudos — piloto IA
+# Assistente de estudos — apostila IA v2
 
-Piloto **desligado por padrão**, restrito a **5 aulas**. Com a flag desligada, o
-player, o catálogo e o fluxo atual ficam idênticos: todas as rotas do assistente
-respondem `404` e nenhum áudio é enviado. Toda a implementação é aditiva: 4
-modelos novos no Prisma, rotas novas em `/api/ai/*`, o componente
-`src/components/ai-study-assistant.tsx` e um pacote isolado em `src/lib/ai/`.
+O assistente transforma a transcrição de uma videoaula em uma **apostila
+didática**: resumo hierárquico, conceitos, fórmulas, pontos para prova, mapa
+mental interativo, revisão e flashcards — todos ancorados nos timestamps reais
+da transcrição. Continua **desligado por padrão** (`AI_ASSISTANT_ENABLED`); com a
+flag desligada, o player, o catálogo e o fluxo atual ficam idênticos, todas as
+rotas do assistente respondem `404` e nenhum áudio é enviado. Toda a
+implementação é aditiva: modelos novos no Prisma, rotas em `/api/ai/*`, o
+componente `src/components/ai-study-assistant.tsx` e os pacotes
+`src/lib/ai/` + `src/components/study-material/`.
 
-> Estado atual: a UI já está integrada ao player (ativação com consentimento,
-> transcrição ao vivo, abas de resumo/conceitos/fórmulas/flashcards e
-> "Continuar transcrição" para aulas parciais). O banco de desenvolvimento já
-> foi migrado; não é preciso rodar `prisma db push` de novo no `dev.db`.
+> Estado atual: a UI está integrada ao player (consentimento, transcrição ao
+> vivo, apostila em abas, “Continuar transcrição” para aulas parciais e
+> regeneração quando o material fica desatualizado). O banco de desenvolvimento
+> já foi migrado; não é preciso rodar `prisma db push` de novo no `dev.db`.
 
 ## Arquitetura
 
@@ -17,17 +21,23 @@ modelos novos no Prisma, rotas novas em `/api/ai/*`, o componente
 AiStudyAssistant (client)
    │  POST /api/ai/transcript/start            → reserva lock + sessão (não chama IA)
    │  POST /api/ai/transcript/chunk  (× N)     → Groq Whisper (HTTPS, server-side)
-   │  POST /api/ai/transcript/finish           → Gemini generateContent (1 chamada)
+   │  POST /api/ai/transcript/finish           → pipeline Gemini v2 (análise + produção)
+   │  GET/POST /api/ai/material                → lê a apostila / regenera quando stale
    ▼
 src/app/api/ai/**  ── requireUser + requireCsrf + feature flag
    │
 src/lib/ai/
-   ├─ groq.ts     transcribeChunk()   fetch nativo, FormData, timeout 30s
-   ├─ gemini.ts   generateStudyMaterial() fetch nativo, JSON estruturado
-   ├─ store.ts    helpers Prisma (transcript, segments, material, lock)
-   ├─ limits.ts   rate limit em memória + concorrência
-   ├─ schemas.ts  Zod (entrada + formato do material)
-   └─ flags.ts    assertAiAssistantEnabled()
+   ├─ groq.ts         transcribeChunk()   fetch nativo, FormData, timeout 30s
+   ├─ gemini.ts       cliente Gemini com validação Zod e retry de JSON inválido
+   ├─ pipeline.ts     análise por chunks → merge → produção → validação → normalização
+   ├─ prompts.ts      prompts de análise e de produção didática (PT-BR)
+   ├─ material-schema.ts  contrato v2 (Zod + tipos) da apostila
+   ├─ timestamps.ts   ancoragem em segmentos reais + hash/staleness da transcrição
+   ├─ mind-map.ts     derivação determinística do mapa mental
+   ├─ store.ts        helpers Prisma + upgrade de material legado v1
+   ├─ limits.ts       rate limit em memória + concorrência
+   ├─ schemas.ts      Zod de entrada (chunks e requests)
+   └─ flags.ts        assertAiAssistantEnabled()
 ```
 
 - **Transcrição**: o componente captura o áudio do `<video>` via
@@ -35,23 +45,65 @@ src/lib/ai/
   `audioBase64` JSON. Cada chunk vira um segmento com `seq`, `startSec`,
   `endSec` e texto. Pausar o vídeo pausa o envio; seek descarta o trecho em
   andamento.
-- **Resumo**: uma única chamada ao Gemini ao final, usando **somente** a
-  transcrição. Se a chave não existir, o material fica `pending` e a transcrição
-  `partial` — nunca `completed` sem material.
-- **Sem WebSocket, sem streaming de áudio no servidor, sem nova dependência.**
+- **Apostila v2**: o `finish` roda o pipeline em etapas — (1) análise da
+  transcrição em chunks, (2) merge da análise, (3) produção única do material,
+  (4) validação/normalização com Zod e retry. O material é salvo por aula
+  (`lessonId` único), reutilizado por todos os alunos e marcado como
+  **desatualizado** quando a transcrição muda ou a versão do pipeline sobe.
+- **Proveniência**: cada item declara `lesson`, `ai_complement` ou
+  `exam_complement`. Só o primeiro vem da fala do professor; os demais são
+  complementos didáticos/prova e a UI os rotula.
+- **Timestamps**: só existem se ancorados em segmentos reais. Itens sem tempo
+  próprio herdam o intervalo do tópico/conceito e recebem `approximate: true`.
+  A UI mostra `≈` quando o tempo é aproximado.
+- **Mapa mental**: derivado deterministicamente do resumo/conceitos/fórmulas,
+  com nós, ramificações, conexões, expandir/recolher, zoom e navegação para o
+  vídeo. Como é derivado, nunca aponta para IDs inexistentes.
+- **Sem WebSocket, sem streaming de áudio no servidor.** A única dependência
+  nova é `katex` para renderizar fórmulas.
 - **Isolamento**: `lessonId`/`transcriptId` são referências lógicas, sem FK em
-  `Lesson`, para permitir remover o piloto sem migração destrutiva.
+  `Lesson`, para permitir remover o assistente sem migração destrutiva.
+
+## Contrato do material v2
+
+`LessonStudyMaterial` guarda `pipelineVersion`, `transcriptHash`,
+`generatedById`, `analysisJson`, `mindMapJson`, `metaJson` e `lastError` além
+dos JSONs de conteúdo. O material continua sendo **um por aula** (unique
+`lessonId`) — gerar uma vez serve para todos os alunos. `generatedById` registra
+quem pediu a geração.
+
+Campos de tempo usam `startTime`, `endTime` e `sourceSegmentIds` normalizados
+para `time: { start, end, approximate?, segmentIds }`. O `metaJson` inclui
+cobertura transcrita (`coverage`), avisos (`warnings`) e `generatedAt`.
+
+Materiais antigos (v1) são lidos e convertidos para o formato v2 em memória,
+com aviso de que devem ser atualizados. A data exibida usa `updatedAt` quando o
+`generatedAt` legado é a sentinela da época Unix.
 
 ## Interface
 
 O card "Assistente de Estudos" aparece no player de quem tem a flag ligada.
 Fluxo: consentimento → ativação → transcrição ao vivo → "Encerrar e gerar
-material" (ou fim do vídeo) → material em abas. Quando o `GET` inicial encontra
-uma transcrição `partial`, o card mostra os trechos já salvos e oferece
+material" (ou fim do vídeo) → apostila em abas: **Resumo, Conceitos, Fórmulas,
+Pontos para prova, Mapa mental, Revisão e Flashcards**. Quando o `GET` inicial
+encontra uma transcrição `partial`, o card mostra os trechos já salvos e oferece
 "Continuar transcrição"; a UI avisa que os novos trechos serão **adicionados**
 sem apagar os antigos. Se o navegador não tiver `MediaRecorder`,
 `captureStream()` ou um codec aceito, o botão de ativação fica desabilitado com
 uma explicação.
+
+- **Timestamps clicáveis**: cada trecho do material tem um botão “Ir para …” que
+  posiciona o vídeo. Se o vídeo estava pausado, continua pausado; se estava
+  tocando, continua tocando. Tempos aproximados aparecem como `≈1:13`.
+- **Fórmulas**: renderizadas com KaTeX (`math-text.tsx`) e com bloco de
+  variáveis, quando usar, unidades, exemplo e interpretação.
+- **Mapa mental**: expandir/recolher ramos, zoom, arrastar para navegar, clicar
+  em um nó para ver a explicação, abrir o item no material ou ir ao vídeo.
+- **Flashcards**: virar, avançar/voltar, embaralhar e reiniciar.
+- **Material desatualizado**: banner âmbar com “Atualizar material”; a
+  regeneração usa a transcrição salva e substitui a apostila quando termina.
+- **Responsividade**: abas com scroll horizontal, mapa com scroll/zoom e
+  cartões em coluna no mobile.
 
 Limitações reais da UI:
 
@@ -189,10 +241,11 @@ hidrata o material e para.
 
 ### `POST /api/ai/transcript/finish`
 
-Corpo: `{ "lessonId": "...", "sessionId": "..." }`. Marca `finalizing`, chama
-`generateContent` com `responseMimeType: application/json` e prompt rígido em
-PT-BR (uso exclusivo da transcrição, sem inventar). Salva
-`LessonStudyMaterial` `completed` e a transcrição `completed`; libera o lock.
+Corpo: `{ "lessonId": "...", "sessionId": "..." }`. Marca `finalizing`, roda o
+pipeline v2 (`generateStudyMaterial` em `src/lib/ai/pipeline.ts`) com a
+transcrição real e salva o `LessonStudyMaterial` como `completed`; libera o
+lock. A análise e a produção usam somente a transcrição, com prompts em PT-BR
+que separam conteúdo da aula de complementos didáticos/prova.
 
 Sem chave/transcrição vazia: `200` com `{ "status": "partial", "reason": ... }`,
 material `pending` e lock liberado. Falha do Gemini: material `pending`/`failed`,
@@ -200,8 +253,23 @@ transcrição `partial`/`failed`, lock liberado, erro `502`/`429`/`504`.
 
 ### `GET /api/ai/material?lessonId=...`
 
-Retorna `{ "status": "completed", "material": { ... } }` apenas quando o material
-está `completed`. Caso contrário `{ "status": "idle|pending|...", "material": null }`.
+Retorna a apostila serializada e um indicador de staleness:
+
+```json
+{ "status": "completed", "stale": false, "material": { "...": "..." } }
+```
+
+`stale: true` quando o `transcriptHash` salvo difere do hash da transcrição
+atual ou quando a `pipelineVersion` do material é menor que a atual. O conteúdo
+antigo continua visível; a UI oferece “Atualizar material”.
+
+### `POST /api/ai/material`
+
+Corpo: `{ "lessonId": "...", "force": false }`. Regenera a apostila a partir da
+transcrição já salva (não reenvia áudio, não chama Groq), respeitando rate limit
+e concorrência. Sem `force`, responde `cached: true` quando o material está
+atualizado. Útil para material desatualizado ou legado. Devolve o material
+atualizado e `stale: false`.
 
 ## Limites e concorrência
 
@@ -237,9 +305,11 @@ em falhas. `LessonStudyMaterial.status`: `pending → generating → completed`,
   buracos).
 - **`captureStream()`:** não é Baseline; navegadores sem essa API (ou sem codec
   suportado) não ativam o assistente. Não há fallback por microfone.
-- **Sem teste real de Groq/Gemini neste ambiente:** os testes cobrem os clientes
-  HTTP com `fetch` mockado; a qualidade/latência reais das chaves e dos modelos
-  ainda precisam ser validadas manualmente em uma aula.
+- **Qualidade da IA:** o pipeline foi testado de ponta a ponta com Gemini real em
+  duas aulas (uma delas com fórmulas), mas a qualidade ainda varia com a
+  transcrição. Transcrições curtas geram cobertura parcial e avisos explícitos.
+- **Custo:** cada geração/atualização chama o Gemini. Reutilize o material
+  salvo e só regenere quando estiver desatualizado.
 - **Banco:** o `dev.db` local já foi migrado. Não rode `prisma db push` de novo
   nele sem necessidade; os backups `prisma/dev.db.bak-*` ficam fora do Git.
 
@@ -252,7 +322,7 @@ em falhas. `LessonStudyMaterial.status`: `pending → generating → completed`,
 - Não rodar `prisma db push`/migração em produção sem plano de rollback.
 - Não commitar chaves; não logar áudio, chaves ou transcrição completa.
 - Não remover o lock manualmente sem necessidade — use `releaseLock`/TTL.
-- Não usar o assistente em mais de 5 aulas neste piloto.
+- Não regenerar material em massa: cada chamada consome cota do Gemini.
 
 ## Como configurar as chaves depois
 
@@ -263,10 +333,11 @@ em falhas. `LessonStudyMaterial.status`: `pending → generating → completed`,
 4. Ative `AI_ASSISTANT_ENABLED="true"` e reinicie.
 5. No ambiente local o `dev.db` **já está migrado**; em outro ambiente aplique
    o schema (`prisma db push` ou migração) **quando for liberado**. Teste uma
-   aula de ponta a ponta antes de habilitar as 5.
+   aula de ponta a ponta antes de liberar o assistente.
 
-## Escopo do piloto
+## Escopo
 
-Máximo de **5 aulas**. O piloto serve para validar custo/qualidade de
-transcrição e resumo; qualquer expansão exige revisão de cotas, limites e
-armazenamento.
+O assistente está pronto para uso nas aulas já transcritas, mas continua atrás
+de `AI_ASSISTANT_ENABLED`. Antes de liberar para todos os alunos, revise cotas
+do Gemini/Groq, armazenamento e o custo de regeneração. Materiais são por aula e
+reaproveitados; não há geração por aluno.

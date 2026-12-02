@@ -80,7 +80,7 @@ export function ProgressBar({ value, className, tone = "brand" }: { value: numbe
 }
 
 export function Card({ children, className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("card", className)} {...props}>{children}</div>;
+  return <div className={cn("card spotlight-card", className)} {...props}>{children}</div>;
 }
 
 export function SectionHeading({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description?: string; action?: React.ReactNode }) {

@@ -799,7 +799,7 @@ export function VideoPlayer({
 
       {/* Assistente de estudos (piloto): só existe quando a flag está ligada. */}
       {aiAssistantEnabled && (
-        <AiStudyAssistant key={lesson.id} lessonId={lesson.id} videoRef={videoRef} />
+        <AiStudyAssistant key={lesson.id} lessonId={lesson.id} lessonTitle={lesson.title} videoRef={videoRef} />
       )}
     </div>
   );
