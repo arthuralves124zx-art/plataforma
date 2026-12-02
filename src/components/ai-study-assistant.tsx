@@ -16,10 +16,19 @@ import {
   canUseKeepalive,
   normalizeApiMimeType,
   pickAudioMimeType,
+  planCapture,
   uploadChunkWithRetry,
+  type CaptureEnvironment,
   type ChunkWindow,
   type UploadFailure,
 } from "@/lib/ai-capture";
+import {
+  acquireAudioCapture,
+  canUseWebAudioCapture,
+  forceWebAudioRequested,
+  hasElementCapture,
+  type AudioCapture,
+} from "@/lib/audio-capture";
 import { Badge, Button, Card } from "./ui";
 import { cn } from "@/lib/cn";
 import { MaterialPanel } from "./study-material/material-panel";
@@ -72,28 +81,22 @@ type CaptureStatus =
 
 type StopReason = "manual" | "rotate" | "seek" | "ended" | "abandon" | "rate-limited";
 
-type CapturableVideo = HTMLVideoElement & {
-  captureStream?: () => MediaStream;
-  mozCaptureStream?: () => MediaStream;
-};
-
 const SEEK_NOTICE = "Você pulou um trecho. O pedaço em andamento foi descartado; parte do salto pode não aparecer na transcrição.";
 const DEFAULT_CHUNK_SEC = 30;
 
-function detectCaptureSupport(): string | null {
-  if (typeof window === "undefined") return null;
-  if (typeof window.MediaRecorder === "undefined") {
-    return "Seu navegador não suporta a gravação de áudio necessária (MediaRecorder). O assistente não será ativado.";
-  }
-  const media = window.HTMLVideoElement?.prototype as CapturableVideo | undefined;
-  const canCapture = Boolean(media && (typeof media.captureStream === "function" || typeof media.mozCaptureStream === "function"));
-  if (!canCapture) {
-    return "Seu navegador não permite capturar o áudio do vídeo. O assistente não será ativado.";
-  }
-  if (typeof MediaRecorder.isTypeSupported === "function" && !pickAudioMimeType((type) => MediaRecorder.isTypeSupported(type))) {
-    return "Seu navegador não suporta um formato de áudio compatível com a transcrição. O assistente não será ativado.";
-  }
-  return null;
+function captureEnvironment(): CaptureEnvironment {
+  const hasMediaRecorder = typeof window !== "undefined" && typeof window.MediaRecorder !== "undefined";
+  const hasSupportedMime =
+    hasMediaRecorder &&
+    (typeof MediaRecorder.isTypeSupported !== "function" ||
+      Boolean(pickAudioMimeType((type) => MediaRecorder.isTypeSupported(type))));
+  return {
+    hasMediaRecorder,
+    hasElementCapture: hasElementCapture(),
+    hasWebAudioCapture: canUseWebAudioCapture(),
+    hasSupportedMime,
+    forceWebAudio: forceWebAudioRequested(),
+  };
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -185,6 +188,7 @@ export function AiStudyAssistant({
 
   const sessionIdRef = useRef<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const captureRef = useRef<AudioCapture | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const partsRef = useRef<Blob[]>([]);
   const mimeRef = useRef<string>("audio/webm");
@@ -206,16 +210,12 @@ export function AiStudyAssistant({
   const finishRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   function cleanupStream() {
-    const stream = streamRef.current;
+    const capture = captureRef.current;
+    captureRef.current = null;
     streamRef.current = null;
-    if (!stream) return;
-    for (const track of stream.getTracks()) {
-      try {
-        track.stop();
-      } catch {
-        // Faixa já encerrada pelo navegador.
-      }
-    }
+    // No Web Audio o release só desconecta o destino de gravação: o áudio
+    // continua saindo no player. No captureStream as faixas são encerradas.
+    capture?.release();
   }
 
   function applyBundle(data: BundleResponse) {
@@ -421,6 +421,10 @@ export function AiStudyAssistant({
       }
     }
 
+    // O Safari pode escolher um container diferente do pedido (ex.: audio/mp4)
+    // e o blob real precisa manter esse tipo até o envio.
+    if (recorder.mimeType) mimeRef.current = recorder.mimeType;
+
     partsRef.current = [];
     discardRef.current = false;
     stopReasonRef.current = "manual";
@@ -467,7 +471,10 @@ export function AiStudyAssistant({
 
     recorderRef.current = recorder;
     try {
-      recorder.start();
+      // Timeslice de 1s: no Safari o blob único do stop() às vezes sai sem
+      // finalização e o Whisper transcreve só o começo. O WebKit também usa
+      // start(1000) nos exemplos oficiais de gravação.
+      recorder.start(1000);
     } catch {
       recorderRef.current = null;
       setStatus("error");
@@ -568,8 +575,11 @@ export function AiStudyAssistant({
       setShowConsent(false);
       setError("");
       setNotice("");
-      if (supportIssue) {
-        setError(supportIssue);
+      const plan = planCapture(captureEnvironment());
+      if (!plan.ok) {
+        setSupportIssue(plan.message);
+        setError(plan.message);
+        setStatus("error");
         return;
       }
       const video = videoRef.current;
@@ -580,15 +590,15 @@ export function AiStudyAssistant({
 
       setStarting(true);
       setStatus("starting");
-      const capturable = video as CapturableVideo;
-      const capture = capturable.captureStream?.bind(video) ?? capturable.mozCaptureStream?.bind(video);
-      if (!capture) throw new Error("Seu navegador não permite capturar o áudio do vídeo.");
-
-      const stream = capture();
-      if (stream.getAudioTracks().length === 0) {
+      // No Safari/iOS não existe captureStream(); acquireAudioCapture cai para
+      // Web Audio e devolve um MediaStream gravável.
+      const capture = await acquireAudioCapture(video, { preferElement: plan.preferElement });
+      if (capture.stream.getAudioTracks().length === 0) {
+        capture.release();
         throw new Error("Este vídeo não expôs uma faixa de áudio. O assistente não pode ser ativado.");
       }
-      streamRef.current = stream;
+      captureRef.current = capture;
+      streamRef.current = capture.stream;
 
       const mime = typeof MediaRecorder.isTypeSupported === "function"
         ? pickAudioMimeType((type) => MediaRecorder.isTypeSupported(type))
@@ -686,7 +696,8 @@ export function AiStudyAssistant({
   });
 
   useEffect(() => {
-    setSupportIssue(detectCaptureSupport());
+    const plan = planCapture(captureEnvironment());
+    setSupportIssue(plan.ok ? null : plan.message);
   }, []);
 
   // Carrega transcrição/material já existentes (sem chamar IA).
@@ -720,6 +731,9 @@ export function AiStudyAssistant({
     if (!video) return;
 
     const onPlay = () => {
+      // iOS suspende o AudioContext ao trocar de app/aba; retomar aqui mantém
+      // a captura (e o som) vivos depois que o aluno volta para a aula.
+      void captureRef.current?.resume();
       timelineRef.current.resume();
       setStatus("recording");
       const recorder = recorderRef.current;

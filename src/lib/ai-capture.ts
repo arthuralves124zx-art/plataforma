@@ -44,6 +44,43 @@ export function normalizeApiMimeType(mimeType: string | null | undefined): strin
   return "audio/webm";
 }
 
+/** O que o navegador oferece para gravar o áudio da aula. */
+export type CaptureEnvironment = {
+  hasMediaRecorder: boolean;
+  hasElementCapture: boolean;
+  hasWebAudioCapture: boolean;
+  hasSupportedMime: boolean;
+  /** `?aiCapture=webaudio`: ignora o captureStream para testar o fallback. */
+  forceWebAudio?: boolean;
+};
+
+export type CapturePlan =
+  | { ok: true; preferElement: boolean }
+  | { ok: false; message: string };
+
+const NO_RECORDER_MESSAGE =
+  "Seu navegador não suporta a gravação de áudio necessária (MediaRecorder). O assistente não será ativado.";
+const NO_MIME_MESSAGE =
+  "Seu navegador não suporta um formato de áudio compatível com a transcrição. O assistente não será ativado.";
+const NO_CAPTURE_MESSAGE =
+  "Seu navegador não permite capturar o áudio do vídeo. O assistente não será ativado.";
+
+/**
+ * Decide o caminho de captura. Safari/iOS não tem `captureStream()`, mas
+ * suporta Web Audio — nesse caso o assistente funciona com uma pequena perda
+ * de eficiência, sem bloquear o aluno com a mensagem de "não suportado".
+ */
+export function planCapture(env: CaptureEnvironment): CapturePlan {
+  if (!env.hasMediaRecorder) return { ok: false, message: NO_RECORDER_MESSAGE };
+  if (!env.hasSupportedMime) return { ok: false, message: NO_MIME_MESSAGE };
+  if (env.forceWebAudio) {
+    return env.hasWebAudioCapture ? { ok: true, preferElement: false } : { ok: false, message: NO_CAPTURE_MESSAGE };
+  }
+  if (env.hasElementCapture) return { ok: true, preferElement: true };
+  if (env.hasWebAudioCapture) return { ok: true, preferElement: false };
+  return { ok: false, message: NO_CAPTURE_MESSAGE };
+}
+
 export type ChunkWindow = { seq: number; startSec: number; endSec: number };
 
 function safeSec(value: number): number {

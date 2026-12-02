@@ -7,6 +7,7 @@ import {
   classifyUploadFailure,
   normalizeApiMimeType,
   pickAudioMimeType,
+  planCapture,
   uploadChunkWithRetry,
 } from "../ai-capture";
 
@@ -253,5 +254,44 @@ describe("envio de chunks", () => {
     const failure = classifyUploadFailure(401);
     expect(failure.kind).toBe("permanent");
     expect(failure.message).toContain("Sessão expirada");
+  });
+});
+
+describe("planCapture (captura no desktop e no celular)", () => {
+  const base = {
+    hasMediaRecorder: true,
+    hasElementCapture: true,
+    hasWebAudioCapture: true,
+    hasSupportedMime: true,
+  };
+
+  it("prefere captureStream quando o navegador suporta", () => {
+    expect(planCapture(base)).toEqual({ ok: true, preferElement: true });
+  });
+
+  it("usa Web Audio no Safari/iOS, onde captureStream não existe", () => {
+    expect(planCapture({ ...base, hasElementCapture: false })).toEqual({ ok: true, preferElement: false });
+  });
+
+  it("permite forçar Web Audio para testar o fallback no desktop", () => {
+    expect(planCapture({ ...base, forceWebAudio: true })).toEqual({ ok: true, preferElement: false });
+  });
+
+  it("bloqueia quando nenhum caminho de captura existe", () => {
+    const plan = planCapture({ ...base, hasElementCapture: false, hasWebAudioCapture: false });
+    expect(plan.ok).toBe(false);
+    if (!plan.ok) expect(plan.message).toContain("não permite capturar o áudio");
+  });
+
+  it("bloqueia sem MediaRecorder mesmo com captura disponível", () => {
+    const plan = planCapture({ ...base, hasMediaRecorder: false });
+    expect(plan.ok).toBe(false);
+    if (!plan.ok) expect(plan.message).toContain("MediaRecorder");
+  });
+
+  it("bloqueia quando não há formato de áudio aceito pela transcrição", () => {
+    const plan = planCapture({ ...base, hasSupportedMime: false });
+    expect(plan.ok).toBe(false);
+    if (!plan.ok) expect(plan.message).toContain("formato de áudio");
   });
 });

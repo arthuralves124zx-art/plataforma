@@ -45,6 +45,14 @@ src/lib/ai/
   `audioBase64` JSON. Cada chunk vira um segmento com `seq`, `startSec`,
   `endSec` e texto. Pausar o vídeo pausa o envio; seek descarta o trecho em
   andamento.
+- **Celular**: Safari/iOS não implementa `captureStream()`. Nesses navegadores
+  (`src/lib/audio-capture.ts`) o áudio é roteado por Web Audio
+  (`createMediaElementSource` → `MediaStreamAudioDestinationNode`) e gravado
+  pelo `MediaRecorder`; o mesmo nó também alimenta o `destination` para o aluno
+  continuar ouvindo a aula. O `MediaRecorder` usa timeslice de 1s porque o blob
+  único do Safari às vezes chega sem finalização e o Whisper transcreve só o
+  começo. Para validar esse caminho no desktop, use `?aiCapture=webaudio` na URL
+  da aula.
 - **Apostila v2**: o `finish` roda o pipeline em etapas — (1) análise da
   transcrição em chunks, (2) merge da análise, (3) produção única do material,
   (4) validação/normalização com Zod e retry. O material é salvo por aula
