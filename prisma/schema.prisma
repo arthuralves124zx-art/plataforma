@@ -4,7 +4,10 @@
 // executar `prisma migrate dev` e suficiente para producao. Veja o README.
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // O servidor principal (S9/Termux, Linux ARM64 com OpenSSL 3.0) não é
+  // detectado corretamente pelo Prisma; declarar o target garante o engine certo.
+  binaryTargets = ["native", "linux-arm64-openssl-3.0.x"]
 }
 
 datasource db {
