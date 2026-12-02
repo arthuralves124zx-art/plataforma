@@ -15,6 +15,7 @@
     "admin:create": "tsx scripts/create-admin.ts",
     "dev:sample-video": "tsx scripts/create-sample-video.ts",
     "db:deploy": "prisma db push --skip-generate",
+    "db:fronts": "tsx scripts/apply-fronts.ts",
     "backup": "node scripts/backup-db.mjs"
   },
   "engines": {

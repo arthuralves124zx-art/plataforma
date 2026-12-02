@@ -28,8 +28,13 @@ Cada módulo pertence a uma frente (`F1`, `F2` ou `F3`) e herda o rótulo da mat
 
 - **Física:** F1 Mecânica · F2 Termologia e Ondulatória · F3 Eletricidade e Magnetismo (inclui Física Moderna).
 - **Matemática:** F1 Aritmética e Álgebra Básica · F2 Geometria e Trigonometria · F3 Análise e Estatística.
+- **Biologia:** F1 Citologia e Bioquímica · F2 Genética, Evolução e Diversidade · F3 Fisiologia, Saúde e Ambiente.
+- **Química:** F1 Química Geral e Atomística · F2 Transformações e Cálculos Químicos · F3 Orgânica, Nuclear e Revisão.
+- **História:** F1 História do Brasil · F2 História Geral e Contemporânea · F3 Revisão e Estratégia.
+- **Linguagens:** F1 Língua, Texto e Interpretação · F2 Mídia, Cultura e Arte · F3 Revisão e ENEM.
+- **Redação:** F1 Fundamentos da Redação · F2 Prática e Aperfeiçoamento · F3 Cursos Completos e Revisão.
 
-A frente é um campo do módulo, não uma nova entidade: isso mantém tópicos, importações e progresso vinculados ao mesmo módulo. A ordem exibida é sempre F1 → F2 → F3 e, dentro da frente, básico → avançado. O painel permite alterar a frente e reordenar módulos apenas dentro dela.
+A frente é um campo do módulo, não uma nova entidade: isso mantém tópicos, importações e progresso vinculados ao mesmo módulo. A ordem exibida é sempre F1 → F2 → F3 e, dentro da frente, básico → avançado. O painel permite alterar a frente e reordenar módulos apenas dentro dela. Para reaplicar o plano de frentes nas matérias novas, use `npm run db:fronts` (ou `npm run db:fronts -- --dry-run`).
 
 ### Stack
 

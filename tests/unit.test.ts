@@ -73,6 +73,11 @@ describe("Frentes didáticas", () => {
     expect(normalizeFront("F3")).toBe("F3");
     expect(frontLabel("Física", "F1")).toBe("Frente 1 · Mecânica");
     expect(frontLabel("Matemática", "F3")).toBe("Frente 3 · Análise e Estatística");
+    expect(frontLabel("Biologia", "F2")).toBe("Frente 2 · Genética, Evolução e Diversidade");
+    expect(frontLabel("Química", "F3")).toBe("Frente 3 · Orgânica, Nuclear e Revisão");
+    expect(frontLabel("História", "F1")).toBe("Frente 1 · História do Brasil");
+    expect(frontLabel("Linguagens", "F3")).toBe("Frente 3 · Revisão e ENEM");
+    expect(frontLabel("Redação", "F1")).toBe("Frente 1 · Fundamentos da Redação");
   });
 
   it("agrupa na ordem universal e ordena módulos dentro da frente", () => {
