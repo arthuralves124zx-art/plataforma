@@ -259,3 +259,78 @@ model ImportItem {
   @@index([status])
   @@index([moduleFileId])
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Assistente de estudos (piloto IA). Modelos isolados e puramente aditivos.
+// lessonId/transcriptId são referências lógicas (sem FK) para que a feature
+// possa ser desligada ou removida sem migração destrutiva em Lesson.
+// SQLite não suporta @db.Text: String já é TEXT nesse provider.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Transcrição completa de uma aula produzida pelo assistente (Groq/Whisper).
+model LessonTranscript {
+  id            String    @id @default(cuid())
+  lessonId      String    @unique
+  status        String    @default("idle") // idle | starting | transcribing | finalizing | completed | partial | failed
+  language      String    @default("pt-BR")
+  provider      String    @default("groq")
+  model         String?
+  sourceVersion String?
+  textFull      String?
+  coverageJson  String? // JSON com os intervalos (segundos) já transcritos
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  completedAt   DateTime?
+
+  @@index([status])
+}
+
+/// Segmento de transcrição de um chunk de áudio (~30s).
+model LessonTranscriptSegment {
+  id           String   @id @default(cuid())
+  transcriptId String
+  lessonId     String
+  seq          Int
+  startSec     Float
+  endSec       Float
+  text         String
+  isFinal      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  @@index([transcriptId, seq])
+  @@index([lessonId])
+}
+
+/// Material de estudo (resumo, conceitos, fórmulas...) gerado a partir da transcrição.
+model LessonStudyMaterial {
+  id             String   @id @default(cuid())
+  lessonId       String   @unique
+  transcriptId   String?
+  model          String   @default("gemini-3.5-flash-lite")
+  status         String   @default("pending") // pending | generating | completed | failed
+  summaryJson    String?
+  conceptsJson   String?
+  formulasJson   String?
+  examPointsJson String?
+  reviewJson     String?
+  flashcardsJson String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status])
+}
+
+/// Lock por aula para evitar transcrições concorrentes da mesma aula.
+model AiProcessingLock {
+  id            String    @id @default(cuid())
+  lessonId      String    @unique
+  kind          String    // transcript | material
+  lockedBy      String?
+  lockExpiresAt DateTime?
+  status        String    @default("idle") // locked | idle | failed
+  attempts      Int       @default(0)
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}

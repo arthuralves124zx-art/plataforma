@@ -5,6 +5,7 @@ node_modules
 .env.*.local
 *.log
 prisma/dev.db
+prisma/dev.db.bak-*
 prisma/dev.db-journal
 prisma/test.db
 prisma/test.db-journal

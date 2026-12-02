@@ -14,6 +14,18 @@ const raw = z.object({
   GOOGLE_DRIVE_FOLDER_ID: z.string().optional(),
   STREAM_CACHE_MB: z.coerce.number().int().positive().default(512),
   MAX_UPLOAD_PARTS_MB: z.coerce.number().int().positive().default(8),
+  // Assistente de estudos (piloto IA). Tudo opcional para não quebrar o build
+  // sem chaves; a feature fica desligada por padrão.
+  AI_ASSISTANT_ENABLED: z.string().default("false"),
+  GROQ_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  GROQ_MODEL: z.string().default("whisper-large-v3"),
+  GEMINI_MODEL: z.string().default("gemini-3.5-flash-lite"),
+  AI_MAX_CONCURRENT_TRANSCRIPTS: z.coerce.number().int().positive().default(1),
+  AI_CHUNK_SEC: z.coerce.number().int().positive().default(30),
+  AI_MAX_CHUNK_MB: z.coerce.number().positive().default(2),
+  AI_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(30),
+  AI_RATE_LIMIT_PER_DAY: z.coerce.number().int().positive().default(500),
 });
 
 export const env = raw.parse({
@@ -30,6 +42,16 @@ export const env = raw.parse({
   GOOGLE_DRIVE_FOLDER_ID: process.env.GOOGLE_DRIVE_FOLDER_ID,
   STREAM_CACHE_MB: process.env.STREAM_CACHE_MB,
   MAX_UPLOAD_PARTS_MB: process.env.MAX_UPLOAD_PARTS_MB,
+  AI_ASSISTANT_ENABLED: process.env.AI_ASSISTANT_ENABLED,
+  GROQ_API_KEY: process.env.GROQ_API_KEY,
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+  GROQ_MODEL: process.env.GROQ_MODEL,
+  GEMINI_MODEL: process.env.GEMINI_MODEL,
+  AI_MAX_CONCURRENT_TRANSCRIPTS: process.env.AI_MAX_CONCURRENT_TRANSCRIPTS,
+  AI_CHUNK_SEC: process.env.AI_CHUNK_SEC,
+  AI_MAX_CHUNK_MB: process.env.AI_MAX_CHUNK_MB,
+  AI_RATE_LIMIT_PER_MIN: process.env.AI_RATE_LIMIT_PER_MIN,
+  AI_RATE_LIMIT_PER_DAY: process.env.AI_RATE_LIMIT_PER_DAY,
 });
 
 export const isProd = process.env.NODE_ENV === "production";
@@ -89,3 +111,8 @@ export function getAppSecret(): string {
 }
 
 export const appUrl = env.APP_URL.replace(/\/$/, "");
+
+/** Feature flag do assistente de estudos. Desligada por padrão. */
+export function aiAssistantEnabled(): boolean {
+  return /^(1|true|yes|on)$/i.test(env.AI_ASSISTANT_ENABLED.trim());
+}

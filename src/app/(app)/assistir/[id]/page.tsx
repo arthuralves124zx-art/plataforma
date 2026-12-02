@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, CheckCircle2, Clock3, ListVideo } from "lucide-react";
 import { currentUser } from "@/lib/auth";
 import { getLessonForUser } from "@/lib/queries";
+import { aiAssistantEnabled } from "@/lib/env";
 import { VideoPlayer, type PlayerLesson } from "@/components/video-player";
 import { LessonSidebarList, type LessonSidebarSibling } from "@/components/lesson-sidebar-list";
 import { prisma } from "@/lib/db";
@@ -85,7 +86,7 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
                 <p className="mt-2 text-sm text-ink-muted">Este vídeo ainda não possui arquivo disponível no storage.</p>
               </div>
             </div>
-          ) : <VideoPlayer lesson={playerLesson} />}
+          ) : <VideoPlayer lesson={playerLesson} aiAssistantEnabled={aiAssistantEnabled()} />}
 
           <div>
             <div className="flex flex-wrap items-center gap-3">

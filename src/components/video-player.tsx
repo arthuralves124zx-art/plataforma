@@ -11,6 +11,7 @@ import {
 import { ApiRequestError, apiFetch, formatTime } from "@/lib/client/api";
 import { Badge, Button } from "./ui";
 import { LessonNotes } from "./lesson-notes";
+import { AiStudyAssistant } from "./ai-study-assistant";
 import { cn } from "@/lib/cn";
 
 type ProgressInfo = { positionSec: number; percent: number; completed: boolean } | null;
@@ -113,7 +114,13 @@ function isIOS(): boolean {
     || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
-export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
+export function VideoPlayer({
+  lesson,
+  aiAssistantEnabled = false,
+}: {
+  lesson: PlayerLesson;
+  aiAssistantEnabled?: boolean;
+}) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -789,6 +796,11 @@ export function VideoPlayer({ lesson }: { lesson: PlayerLesson }) {
           <Badge tone="neutral">Atalhos: espaço · ← → · J L · F · M</Badge>
         </div>
       </div>
+
+      {/* Assistente de estudos (piloto): só existe quando a flag está ligada. */}
+      {aiAssistantEnabled && (
+        <AiStudyAssistant key={lesson.id} lessonId={lesson.id} videoRef={videoRef} />
+      )}
     </div>
   );
 }
