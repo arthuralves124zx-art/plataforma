@@ -218,3 +218,52 @@ export function buildMaterialPrompt(input: {
     .filter((line) => line !== "")
     .join("\n");
 }
+
+/**
+ * Prompt do modo "Continuar resumo": reutiliza todas as regras de formato do
+ * prompt normal, mas deixa explícito que só o trecho novo deve ser produzido e
+ * que o conteúdo já coberto não pode ser repetido.
+ */
+export function buildContinueMaterialPrompt(input: {
+  lessonTitle: string;
+  analysis: LessonAnalysis;
+  timedTranscript: string;
+  transcriptTruncated: boolean;
+  warnings: string[];
+  existingDigest: string;
+  analyzedUntilSec: number;
+}): string {
+  const cursor = input.analyzedUntilSec > 0 ? formatClock(input.analyzedUntilSec) : "o início";
+  const base = buildMaterialPrompt({
+    lessonTitle: input.lessonTitle,
+    analysis: input.analysis,
+    timedTranscript: input.timedTranscript,
+    transcriptTruncated: input.transcriptTruncated,
+    warnings: input.warnings,
+  });
+
+  return [
+    "MODO COMPLEMENTO — LEIA ANTES DE TUDO.",
+    `Esta não é a primeira geração do material. Já existe uma apostila para a aula "${input.lessonTitle}", analisada até ${cursor}.`,
+    "Você recebeu SOMENTE a transcrição do trecho novo, ainda não analisado.",
+    "Sua tarefa é ACRESCENTAR conteúdo novo ao material existente, sem repetir o que já foi coberto e sem reescrever o material antigo.",
+    "",
+    "REGRAS DO MODO COMPLEMENTO:",
+    "- Analise apenas o NOVO TRECHO fornecido abaixo.",
+    "- Não repita tópicos, conceitos, definições, exemplos, fórmulas, pontos de revisão ou flashcards já existentes.",
+    "- Se o novo trecho continuar um tópico que já existe, use EXATAMENTE o mesmo título do tópico. O sistema funde os dois, mantendo o texto antigo e acrescentando apenas o que for novo.",
+    "- Se o assunto for realmente novo, crie um tópico/conceito novo.",
+    "- Não repita explicações já cobertas; apenas aprofunde, complemente ou conecte com o que já existe.",
+    "- summary.overview deve resumir apenas o que o NOVO trecho acrescenta (1 a 2 frases).",
+    "- finalSynthesis deve considerar apenas a contribuição nova.",
+    "- Mantenha o mesmo formato JSON e as mesmas regras de timestamps e LaTeX do restante do prompt.",
+    "",
+    input.existingDigest
+      ? `CONTEÚDO JÁ COBERTO (não repetir):\n${input.existingDigest}`
+      : "A apostila existente ainda não possui itens textuais; use o trecho novo normalmente.",
+    "",
+    "Se o trecho novo não trouxer conteúdo realmente novo (ex.: saudação ou repetição), devolva listas vazias e um warning explicando isso.",
+    "",
+    base,
+  ].join("\n");
+}

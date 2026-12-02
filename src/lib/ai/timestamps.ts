@@ -117,18 +117,52 @@ export function computeTranscriptHash(text: string, segments: TimestampSegment[]
   return createHash("sha256").update(payload).digest("hex").slice(0, 40);
 }
 
-export function coverageFromSegments(segments: TimestampSegment[]): { start: number; end: number }[] {
-  const sorted = segments
-    .filter((segment) => Number.isFinite(segment.startSec) && Number.isFinite(segment.endSec))
-    .sort((a, b) => a.startSec - b.startSec);
-  const merged: { start: number; end: number }[] = [];
-  for (const segment of sorted) {
+export type Interval = { start: number; end: number };
+
+/** Une intervalos de segundos, juntando trechos sobrepostos ou quase colados. */
+export function mergeRanges(ranges: Interval[]): Interval[] {
+  const sorted = ranges
+    .filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end >= range.start)
+    .sort((a, b) => a.start - b.start);
+  const merged: Interval[] = [];
+  for (const range of sorted) {
     const last = merged[merged.length - 1];
-    if (last && segment.startSec <= last.end + 0.5) {
-      last.end = Math.max(last.end, segment.endSec);
+    if (last && range.start <= last.end + 0.5) {
+      last.end = Math.max(last.end, range.end);
     } else {
-      merged.push({ start: segment.startSec, end: segment.endSec });
+      merged.push({ start: range.start, end: range.end });
     }
   }
   return merged;
+}
+
+export function coverageFromSegments(segments: TimestampSegment[]): Interval[] {
+  return mergeRanges(
+    segments
+      .filter((segment) => Number.isFinite(segment.startSec) && Number.isFinite(segment.endSec))
+      .map((segment) => ({ start: segment.startSec, end: segment.endSec })),
+  );
+}
+
+/** Segundos efetivamente cobertos (soma dos intervalos já unidos). */
+export function coverageTotal(ranges: Interval[]): number {
+  return mergeRanges(ranges).reduce((total, range) => total + Math.max(0, range.end - range.start), 0);
+}
+
+/** Último segundo efetivamente analisado (fim do intervalo mais avançado). */
+export function coverageEnd(ranges: Interval[]): number {
+  return mergeRanges(ranges).reduce((furthest, range) => Math.max(furthest, range.end), 0);
+}
+
+/**
+ * true quando a cobertura cobre praticamente toda a aula. Quando a duração é
+ * desconhecida, assume que sim: sem duração não há como provar que falta algo.
+ */
+export function coversDuration(
+  ranges: Interval[],
+  durationSec: number | null | undefined,
+  ratio = 0.95,
+): boolean {
+  if (!durationSec || !Number.isFinite(durationSec) || durationSec <= 0) return true;
+  return coverageTotal(ranges) >= durationSec * ratio;
 }

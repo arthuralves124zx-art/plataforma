@@ -43,6 +43,10 @@ type StudyMaterial = StudyMaterialView;
 
 type BundleResponse = TranscriptBundleResponse & {
   segments: TranscriptSegmentView[] | null;
+  lessonDurationSec?: number | null;
+  analyzedUntilSec?: number | null;
+  materialCoverage?: { start: number; end: number }[];
+  pendingSegmentCount?: number;
 };
 
 type StartResponse = {
@@ -63,6 +67,7 @@ type ChunkResponse = {
 
 type FinishResponse = {
   cached?: boolean;
+  mode?: "full" | "continued" | "no_new_content" | "cached" | string;
   status: string;
   reason?: string;
   stale?: boolean;
@@ -164,6 +169,22 @@ function hasMaterialContent(material: StudyMaterial | null | undefined): materia
   return Boolean(material && (material.summary || material.mindMap || material.concepts?.length));
 }
 
+function materialCoverageSeconds(material: StudyMaterial | null | undefined): number {
+  const coverage = material?.meta?.coverage ?? [];
+  return coverage.reduce((total, range) => total + Math.max(0, range.end - range.start), 0);
+}
+
+function materialAnalyzedUntil(material: StudyMaterial | null | undefined): number {
+  const coverage = material?.meta?.coverage ?? [];
+  return coverage.reduce((furthest, range) => Math.max(furthest, range.end), 0);
+}
+
+/** Considera o resumo completo quando a cobertura chega a ~95% da aula. */
+function materialCoversLesson(material: StudyMaterial | null | undefined, durationSec: number | null): boolean {
+  if (!durationSec || !Number.isFinite(durationSec) || durationSec <= 0) return true;
+  return materialCoverageSeconds(material) >= durationSec * 0.95;
+}
+
 export function AiStudyAssistant({
   lessonId,
   lessonTitle,
@@ -185,6 +206,9 @@ export function AiStudyAssistant({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(0);
+  const [lessonDurationSec, setLessonDurationSec] = useState<number | null>(null);
+  const [analyzedUntilSec, setAnalyzedUntilSec] = useState<number | null>(null);
+  const [pendingNewSegments, setPendingNewSegments] = useState(0);
 
   const sessionIdRef = useRef<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -222,9 +246,12 @@ export function AiStudyAssistant({
     if (Array.isArray(data.segments)) setSegments(data.segments);
     if (hasMaterialContent(data.material)) setMaterial(data.material);
     setStale(Boolean(data.stale));
-    if (data.material?.status === "completed" && !data.stale) {
+    setLessonDurationSec(typeof data.lessonDurationSec === "number" ? data.lessonDurationSec : null);
+    setAnalyzedUntilSec(typeof data.analyzedUntilSec === "number" ? data.analyzedUntilSec : null);
+    setPendingNewSegments(Number(data.pendingSegmentCount) || 0);
+    if (data.status === "completed" && !data.stale) {
       setStatus("completed");
-    } else if (data.material?.status === "generating") {
+    } else if (hasMaterialContent(data.material) || data.status === "partial") {
       setStatus("partial");
     }
   }
@@ -533,10 +560,22 @@ export function AiStudyAssistant({
         setStale(Boolean(data.stale));
         if (data.status === "completed" && data.material) {
           setStatus("completed");
-          setNotice("Apostila gerada com resumo, conceitos, fórmulas, mapa mental e flashcards.");
+          setNotice(
+            data.mode === "continued"
+              ? "Resumo complementado com os trechos novos. Todo o conteúdo anterior foi preservado."
+              : data.mode === "no_new_content"
+                ? "Nenhum trecho novo encontrado. O resumo atual foi preservado."
+                : "Apostila gerada com resumo, conceitos, fórmulas, mapa mental e flashcards.",
+          );
         } else {
           setStatus("partial");
-          setNotice(finishNotice(data.reason));
+          setNotice(
+            data.mode === "continued"
+              ? "Resumo complementado com os trechos novos, preservando o conteúdo anterior. Ainda faltam trechos para cobrir a aula inteira — use “Continuar resumo” para seguir."
+              : data.mode === "no_new_content"
+                ? "Nenhum trecho novo encontrado. O resumo atual foi preservado."
+                : finishNotice(data.reason),
+          );
         }
         await refreshBundle();
       } catch (err) {
@@ -575,6 +614,8 @@ export function AiStudyAssistant({
       setShowConsent(false);
       setError("");
       setNotice("");
+      const summaryContinuation = hasMaterialContent(material) && !materialCoversLesson(material, lessonDurationSec);
+      const resumePoint = analyzedUntilSec ?? materialAnalyzedUntil(material);
       const plan = planCapture(captureEnvironment());
       if (!plan.ok) {
         setSupportIssue(plan.message);
@@ -626,6 +667,19 @@ export function AiStudyAssistant({
       chunkSecRef.current = Number.isFinite(requested) && requested >= 5 && requested <= 120 ? requested : DEFAULT_CHUNK_SEC;
       const requestedSeq = Number(data.nextSeq);
       const initialSeq = Number.isFinite(requestedSeq) && requestedSeq >= 0 ? Math.floor(requestedSeq) : 0;
+
+      // "Continuar resumo": volta o player para o último ponto efetivamente
+      // analisado, não para o tempo atual do vídeo. Só assim o trecho que ficou
+      // de fora é capturado e o resumo é realmente complementado.
+      if (summaryContinuation && resumePoint > 0.5 && Number.isFinite(resumePoint)) {
+        const max = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : resumePoint;
+        const target = Math.max(0, Math.min(max, resumePoint));
+        video.currentTime = target;
+        setNotice(
+          `Retomando a análise de ${formatTime(target)}. O resumo anterior será preservado e complementado.`,
+        );
+      }
+
       timelineRef.current = new CaptureTimeline();
       const start = timelineRef.current.begin(video.currentTime, initialSeq);
 
@@ -710,8 +764,13 @@ export function AiStudyAssistant({
         if (Array.isArray(data.segments)) setSegments(data.segments);
         if (hasMaterialContent(data.material)) setMaterial(data.material);
         setStale(Boolean(data.stale));
+        setLessonDurationSec(typeof data.lessonDurationSec === "number" ? data.lessonDurationSec : null);
+        setAnalyzedUntilSec(typeof data.analyzedUntilSec === "number" ? data.analyzedUntilSec : null);
+        setPendingNewSegments(Number(data.pendingSegmentCount) || 0);
         if (data.status === "completed") {
           setStatus("completed");
+        } else if (hasMaterialContent(data.material)) {
+          setStatus("partial");
         } else if (data.status !== "idle" && Array.isArray(data.segments) && data.segments.length > 0) {
           setStatus("partial");
         }
@@ -835,9 +894,16 @@ export function AiStudyAssistant({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const continuing = status === "partial" && !hasMaterialContent(material);
-  const canActivate = !active && !hasMaterialContent(material) && (status === "idle" || status === "error" || status === "partial");
-  const statusTone = stale
+  const hasSummary = hasMaterialContent(material);
+  const summaryComplete = hasSummary && materialCoversLesson(material, lessonDurationSec);
+  const continuing = status === "partial" && !hasSummary;
+  const canContinueSummary = !active && !starting && hasSummary && !summaryComplete;
+  const canActivateFresh =
+    !active && !starting && !hasSummary && (status === "idle" || status === "error" || status === "partial");
+  const canActivate = canContinueSummary || canActivateFresh;
+  const resumeAt = analyzedUntilSec ?? materialAnalyzedUntil(material);
+  const incompleteSummary = hasSummary && !summaryComplete;
+  const statusTone = stale || (!active && incompleteSummary)
     ? "amber"
     : status === "completed"
       ? "green"
@@ -874,7 +940,15 @@ export function AiStudyAssistant({
             </p>
           </div>
         </div>
-        <StatusBadge status={status} active={active} pending={pending} tone={statusTone} stale={stale && hasMaterialContent(material)} />
+        <StatusBadge
+          status={status}
+          active={active}
+          pending={pending}
+          tone={statusTone}
+          stale={stale && hasSummary}
+          complementing={hasSummary}
+          incompleteSummary={incompleteSummary}
+        />
       </div>
 
       <div className="space-y-4 p-4">
@@ -901,17 +975,35 @@ export function AiStudyAssistant({
         {canActivate && !showConsent && (
           <div className="flex flex-wrap items-center gap-3">
             <Button onClick={() => setShowConsent(true)} disabled={Boolean(supportIssue)}>
-              <Sparkles className="h-4 w-4" /> {continuing ? "Continuar transcrição" : "Ativar Assistente"}
+              <Sparkles className="h-4 w-4" />{" "}
+              {canContinueSummary ? "Continuar resumo" : continuing ? "Continuar transcrição" : "Ativar Assistente"}
             </Button>
-            <p className="text-xs text-ink-muted">O áudio só é enviado enquanto a aula estiver tocando.</p>
+            <p className="text-xs text-ink-muted">
+              {canContinueSummary
+                ? resumeAt > 0
+                  ? `A análise parou em ${formatTime(resumeAt)}. O assistente retoma desse ponto e analisa só o conteúdo novo.`
+                  : "Já existe um resumo parcial. O assistente complementa o conteúdo sem apagar o que já foi salvo."
+                : "O áudio só é enviado enquanto a aula estiver tocando."}
+            </p>
           </div>
         )}
 
         {canActivate && showConsent && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-amber-100">
             <p className="flex items-center gap-2 text-sm font-semibold">
-              <AlertCircle className="h-4 w-4" /> Antes de ativar
+              <AlertCircle className="h-4 w-4" /> Antes de {canContinueSummary ? "continuar o resumo" : "ativar"}
             </p>
+            {canContinueSummary && (
+              <p className="mt-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100">
+                Esta aula já tem um resumo parcial
+                {resumeAt > 0 ? ` (analisado até ${formatTime(resumeAt)})` : ""}. Ao continuar, o player volta para
+                esse ponto, o assistente analisa somente o conteúdo novo e complementa o resumo. Nada do que já existe
+                é apagado.
+                {pendingNewSegments > 0
+                  ? ` Há ${pendingNewSegments} trecho${pendingNewSegments > 1 ? "s" : ""} transcrito${pendingNewSegments > 1 ? "s" : ""} ainda não analisado${pendingNewSegments > 1 ? "s" : ""}.`
+                  : ""}
+              </p>
+            )}
             {continuing && (
               <p className="mt-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100">
                 Esta aula já tem uma transcrição parcial
@@ -927,7 +1019,7 @@ export function AiStudyAssistant({
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => void activate()} loading={starting}>
-                {continuing ? "Continuar" : "Ativar"}
+                {canContinueSummary ? "Continuar resumo" : continuing ? "Continuar" : "Ativar"}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setShowConsent(false)}>
                 Cancelar
@@ -941,7 +1033,9 @@ export function AiStudyAssistant({
             <Badge tone={statusTone}>
               {pending > 0 && <Loader2 className="h-3 w-3 animate-spin" />}
               {status === "finishing"
-                ? "Analisando a aula e gerando a apostila…"
+                ? hasSummary
+                  ? "Complementando o resumo existente…"
+                  : "Analisando a aula e gerando a apostila…"
                 : pending > 0
                   ? `Processando ${pending} trecho${pending > 1 ? "s" : ""}…`
                   : status === "recording"
@@ -951,7 +1045,7 @@ export function AiStudyAssistant({
                       : "Transcrição ativa"}
             </Badge>
             <Button size="sm" variant="ghost" onClick={stopAndFinish} disabled={status === "finishing"}>
-              Encerrar e gerar material
+              {hasSummary ? "Encerrar e complementar resumo" : "Encerrar e gerar material"}
             </Button>
           </div>
         )}
@@ -959,14 +1053,28 @@ export function AiStudyAssistant({
         {active && (
           <p className="text-[11px] leading-relaxed text-ink-faint">
             Pausar o vídeo pausa o envio. Ao pular um trecho, o pedaço em andamento é descartado para não gravar
-            áudio com horário errado. Ao terminar o vídeo, a apostila é gerada automaticamente.
+            áudio com horário errado. Ao terminar o vídeo,{" "}
+            {hasSummary
+              ? "o resumo existente é complementado com o conteúdo novo, sem apagar o anterior."
+              : "a apostila é gerada automaticamente."}
           </p>
         )}
 
-        {!active && status === "partial" && !hasMaterialContent(material) && !showConsent && (
+        {!active && status === "partial" && !hasSummary && !showConsent && (
           <p className="text-xs leading-relaxed text-ink-muted">
             A transcrição desta aula ficou parcial. O conteúdo já salvo aparece abaixo; use “Continuar
             transcrição” para complementá-lo a partir do próximo trecho, sem apagar o que já existe.
+          </p>
+        )}
+
+        {!active && hasSummary && !summaryComplete && !showConsent && (
+          <p className="text-xs leading-relaxed text-ink-muted">
+            O resumo desta aula está parcial
+            {resumeAt > 0
+              ? ` (analisado até ${formatTime(resumeAt)}${lessonDurationSec ? ` de ${formatTime(lessonDurationSec)}` : ""})`
+              : ""}
+            . Use “Continuar resumo” para retomar exatamente desse ponto e complementar o conteúdo sem apagar o que
+            já foi salvo.
           </p>
         )}
 
@@ -1045,12 +1153,16 @@ function StatusBadge({
   pending,
   tone,
   stale,
+  complementing,
+  incompleteSummary,
 }: {
   status: CaptureStatus;
   active: boolean;
   pending: number;
   tone: "brand" | "aqua" | "green" | "amber" | "red" | "neutral";
   stale: boolean;
+  complementing?: boolean;
+  incompleteSummary?: boolean;
 }) {
   if (!active && status === "idle") {
     return <Badge tone="neutral">Opcional</Badge>;
@@ -1067,9 +1179,13 @@ function StatusBadge({
         : status === "paused"
           ? "Pausado"
           : status === "finishing"
-            ? "Gerando apostila…"
+            ? complementing
+              ? "Complementando resumo…"
+              : "Gerando apostila…"
             : status === "completed"
-              ? "Apostila pronta"
+              ? incompleteSummary
+                ? "Parcial"
+                : "Apostila pronta"
               : status === "partial"
                 ? "Parcial"
                 : status === "error"

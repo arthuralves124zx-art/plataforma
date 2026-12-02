@@ -3,13 +3,15 @@ import { requireUser } from "@/lib/auth";
 import { assertAiAssistantEnabled } from "@/lib/ai/flags";
 import { lessonIdSchema } from "@/lib/ai/schemas";
 import {
+  getLessonMeta,
   getTranscriptBundle,
   isMaterialStale,
-  lessonExists,
+  materialHasContent,
   parseCoverageJson,
+  readStoredMaterial,
   serializeMaterial,
 } from "@/lib/ai/store";
-import { computeTranscriptHash } from "@/lib/ai/timestamps";
+import { computeTranscriptHash, coverageEnd } from "@/lib/ai/timestamps";
 import { ApiError, handleApiError, json } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -28,21 +30,46 @@ export async function GET(request: NextRequest) {
     if (!parsed.success) throw new ApiError(400, "lessonId inválido.");
     const lessonId = parsed.data;
 
-    if (!(await lessonExists(lessonId))) throw new ApiError(404, "Aula não encontrada.");
+    const lesson = await getLessonMeta(lessonId);
+    if (!lesson) throw new ApiError(404, "Aula não encontrada.");
 
     const { transcript, segments, material } = await getTranscriptBundle(lessonId);
     const noStore = { "Cache-Control": "no-store" };
     const currentHash = computeTranscriptHash(transcript?.textFull ?? "", segments);
     const stale = material?.status === "completed" ? isMaterialStale(material, currentHash) : false;
+    const storedMaterial = material && materialHasContent(material) ? readStoredMaterial(material) : null;
+    const materialCoverage = storedMaterial?.meta.coverage ?? [];
+    const analyzedUntilSec = storedMaterial ? coverageEnd(materialCoverage) : null;
+    const pendingSegmentCount = storedMaterial
+      ? segments.filter((segment) => segment.endSec > (analyzedUntilSec ?? 0) + 0.25).length
+      : 0;
 
     if (!transcript) {
-      return json({ status: "idle", stale: false, transcript: null, segments: [], material: null }, 200, noStore);
+      return json(
+        {
+          status: "idle",
+          stale: false,
+          lessonDurationSec: lesson?.durationSec ?? null,
+          analyzedUntilSec: null,
+          materialCoverage: [],
+          pendingSegmentCount: 0,
+          transcript: null,
+          segments: [],
+          material: null,
+        },
+        200,
+        noStore,
+      );
     }
 
     return json(
       {
         status: transcript.status,
         stale,
+        lessonDurationSec: lesson?.durationSec ?? null,
+        analyzedUntilSec,
+        materialCoverage,
+        pendingSegmentCount,
         transcript: {
           id: transcript.id,
           lessonId: transcript.lessonId,

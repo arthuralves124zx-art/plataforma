@@ -100,6 +100,20 @@ sem apagar os antigos. Se o navegador não tiver `MediaRecorder`,
 `captureStream()` ou um codec aceito, o botão de ativação fica desabilitado com
 uma explicação.
 
+- **Continuar resumo**: quando já existe uma apostila parcial (cobertura menor
+  que a duração da aula), o botão principal vira **"Continuar resumo"**. Ao
+  confirmar, o player volta para o **último ponto efetivamente analisado**
+  (não para o tempo atual do vídeo), a captura recomeça dali e o `finish` entra
+  em modo incremental: analisa **somente os trechos novos** e funde com o
+  material existente, sem apagar tópicos, conceitos, fórmulas, pontos,
+  flashcards ou timestamps anteriores. O progresso fica salvo no banco
+  (`coverage` no material), então sobrevive a recarregar a página e pode ser
+  repetido quantas vezes forem necessárias.
+- **Parcial ≠ concluído**: chegar ao fim do vídeo não marca a aula como
+  totalmente resumida. O status só vira `completed` quando a cobertura
+  analisada atinge ~95% da duração da videoaula; caso contrário continua
+  `partial` e o botão "Continuar resumo" permanece disponível.
+
 - **Timestamps clicáveis**: cada trecho do material tem um botão “Ir para …” que
   posiciona o vídeo. Se o vídeo estava pausado, continua pausado; se estava
   tocando, continua tocando. Tempos aproximados aparecem como `≈1:13`.
@@ -167,18 +181,28 @@ Somente leitura. Nunca chama Groq/Gemini e nunca cria registros.
 ```json
 {
   "status": "idle | starting | transcribing | finalizing | completed | partial | failed",
+  "lessonDurationSec": 1076,
+  "analyzedUntilSec": 420,
+  "materialCoverage": [{ "start": 0, "end": 420 }],
+  "pendingSegmentCount": 0,
   "transcript": { "text": "...", "coverage": [{ "start": 0, "end": 30 }], "...": "..." },
   "segments": [{ "seq": 0, "startSec": 0, "endSec": 30, "text": "...", "isFinal": true }],
   "material": null
 }
 ```
 
-Sem registro: `{ "status": "idle", "transcript": null, "segments": [], "material": null }`.
+`analyzedUntilSec` é o fim do último intervalo **analisado pelo material** (não
+o tempo atual do player) e `pendingSegmentCount` conta trechos transcritos além
+desse ponto. A UI usa esses campos para decidir entre "Ativar Assistente" e
+"Continuar resumo" e para posicionar o vídeo na retomada.
+
+Sem registro: `{ "status": "idle", "lessonDurationSec": 1076, "analyzedUntilSec": null, "materialCoverage": [], "pendingSegmentCount": 0, "transcript": null, "segments": [], "material": null }`.
 
 ### `POST /api/ai/transcript/start`
 
 Corpo: `{ "lessonId": "...", "language": "pt-BR" }` (language opcional).
-Se transcrição **e** material já estiverem `completed`, responde
+Se transcrição **e** material já estiverem `completed` **e** a cobertura do
+material cobrir ~95% da duração da aula, responde
 `{ "cached": true, "status": "completed" }` sem chamar IA. Caso contrário,
 reserva/renova o lock, marca `starting` e responde:
 
@@ -249,15 +273,30 @@ hidrata o material e para.
 
 ### `POST /api/ai/transcript/finish`
 
-Corpo: `{ "lessonId": "...", "sessionId": "..." }`. Marca `finalizing`, roda o
-pipeline v2 (`generateStudyMaterial` em `src/lib/ai/pipeline.ts`) com a
-transcrição real e salva o `LessonStudyMaterial` como `completed`; libera o
-lock. A análise e a produção usam somente a transcrição, com prompts em PT-BR
-que separam conteúdo da aula de complementos didáticos/prova.
+Corpo: `{ "lessonId": "...", "sessionId": "..." }`. Marca `finalizing` e escolhe
+o modo automaticamente:
+
+- **Sem material anterior** (`mode: "full"`): roda o pipeline v2 completo
+  (`generateStudyMaterial`) sobre a transcrição inteira e salva a apostila.
+- **Com material anterior e trechos novos** (`mode: "continued"`): analisa
+  **somente o delta** além do `analyzedUntilSec` do material, usando um prompt de
+  complemento que recebe um digest do conteúdo já coberto. O resultado é fundido
+  ao material existente por `mergeStudyMaterials` (tópicos/conceitos/fórmulas e
+  demais listas são deduplicados e complementados, preservando ids e textos
+  antigos), a cobertura é unida e o mapa mental é reconstruído.
+- **Sem trechos novos** (`mode: "no_new_content"`): não chama IA; devolve o
+  material atual intacto e apenas normaliza o status.
+
+O status da transcrição só vira `completed` quando a cobertura total cobre ~95%
+da duração da aula; caso contrário fica `partial`, permitindo continuar depois.
+A análise e a produção usam a transcrição real, com prompts em PT-BR que separam
+conteúdo da aula de complementos didáticos/prova.
 
 Sem chave/transcrição vazia: `200` com `{ "status": "partial", "reason": ... }`,
 material `pending` e lock liberado. Falha do Gemini: material `pending`/`failed`,
-transcrição `partial`/`failed`, lock liberado, erro `502`/`429`/`504`.
+transcrição `partial`/`failed`, lock liberado, erro `502`/`429`/`504`. Em falha
+no modo incremental, o material anterior **não** é sobrescrito: apenas o status
+fica `failed`/`generating` e o conteúdo antigo continua disponível.
 
 ### `GET /api/ai/material?lessonId=...`
 
@@ -296,8 +335,9 @@ atualizado e `stale: false`.
 
 `LessonTranscript.status`:
 `idle → starting → transcribing → finalizing → completed`, com `partial`/`failed`
-em falhas. `LessonStudyMaterial.status`: `pending → generating → completed`, ou
-`failed`.
+em falhas. `completed` exige cobertura de ~95% da duração da aula; abaixo disso o
+status fica `partial` mesmo que o vídeo tenha chegado ao fim.
+`LessonStudyMaterial.status`: `pending → generating → completed`, ou `failed`.
 
 ## Limitações conhecidas do piloto
 

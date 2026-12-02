@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { toLatex } from "@/lib/math/latex";
 import { buildMindMap } from "./mind-map";
+import { coversDuration, mergeRanges } from "./timestamps";
 import {
   MATERIAL_PIPELINE_VERSION,
   normalizeKey,
@@ -29,19 +30,7 @@ export type CoverageRange = { start: number; end: number };
 
 /** Une intervalos de segundos, juntando trechos sobrepostos ou quase colados. */
 export function mergeCoverage(ranges: CoverageRange[]): CoverageRange[] {
-  const sorted = ranges
-    .filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end >= range.start)
-    .sort((a, b) => a.start - b.start);
-  const merged: CoverageRange[] = [];
-  for (const range of sorted) {
-    const last = merged[merged.length - 1];
-    if (last && range.start <= last.end + 0.5) {
-      last.end = Math.max(last.end, range.end);
-    } else {
-      merged.push({ start: range.start, end: range.end });
-    }
-  }
-  return merged;
+  return mergeRanges(ranges);
 }
 
 export async function lessonExists(lessonId: string): Promise<boolean> {
@@ -86,10 +75,22 @@ export async function getTranscriptBundle(lessonId: string) {
   return { transcript, segments, material };
 }
 
-/** true apenas quando transcrição e material já estão completos. */
+/**
+ * true apenas quando transcrição e material estão completos E a cobertura do
+ * material cobre praticamente toda a aula. O status sozinho não basta: uma
+ * análise interrompida no meio também pode ter sido marcada como concluída no
+ * passado, e o aluno precisa poder continuar de onde parou.
+ */
 export async function isFullyCompleted(lessonId: string): Promise<boolean> {
-  const [transcript, material] = await Promise.all([getTranscript(lessonId), getMaterial(lessonId)]);
-  return transcript?.status === "completed" && material?.status === "completed";
+  const [transcript, material, lesson] = await Promise.all([
+    getTranscript(lessonId),
+    getMaterial(lessonId),
+    prisma.lesson.findUnique({ where: { id: lessonId }, select: { durationSec: true } }),
+  ]);
+  if (transcript?.status !== "completed" || material?.status !== "completed") return false;
+
+  const meta = parseJson<MaterialMeta>(material.metaJson);
+  return coversDuration(meta?.coverage ?? [], lesson?.durationSec);
 }
 
 /**
@@ -309,7 +310,10 @@ export async function saveMaterial(state: MaterialState) {
     pipelineVersion: state.pipelineVersion ?? MATERIAL_PIPELINE_VERSION,
     transcriptHash: state.transcriptHash ?? null,
     generatedById: state.generatedById ?? null,
-    analysisJson: state.analysis ? JSON.stringify(state.analysis) : null,
+    // `undefined` mantém a análise já salva. Só apagamos quando o chamador
+    // explicitamente passa `null` (ex.: regeneração sem análise).
+    analysisJson:
+      state.analysis === undefined ? undefined : state.analysis ? JSON.stringify(state.analysis) : null,
     summaryJson: material ? JSON.stringify(material.summary) : null,
     conceptsJson: material ? JSON.stringify(material.concepts) : null,
     formulasJson: material ? JSON.stringify(material.formulas) : null,
@@ -541,7 +545,7 @@ function upgradeLegacyMaterial(row: {
   };
 }
 
-function readStoredMaterial(row: {
+export function readStoredMaterial(row: {
   summaryJson: string | null;
   conceptsJson: string | null;
   formulasJson: string | null;
@@ -584,6 +588,18 @@ function readStoredMaterial(row: {
   }
 
   return upgradeLegacyMaterial(row);
+}
+
+export function materialHasContent(row: {
+  summaryJson: string | null;
+  mindMapJson: string | null;
+  conceptsJson: string | null;
+}): boolean {
+  return Boolean(row.summaryJson || row.mindMapJson || row.conceptsJson);
+}
+
+export function parseAnalysisJson(value: string | null): LessonAnalysis | null {
+  return parseJson<LessonAnalysis>(value);
 }
 
 export function serializeMaterial(row: {

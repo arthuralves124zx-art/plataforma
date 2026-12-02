@@ -4,7 +4,12 @@ import { assertAiAssistantEnabled } from "@/lib/ai/flags";
 import { GeminiError } from "@/lib/ai/gemini";
 import { consumeRateLimit, tryAcquireTranscriptionSlot } from "@/lib/ai/limits";
 import { MATERIAL_PIPELINE_VERSION, type MaterialContext } from "@/lib/ai/material-schema";
-import { generateStudyMaterial } from "@/lib/ai/pipeline";
+import {
+  generateMaterialDelta,
+  generateStudyMaterial,
+  mergeAnalyses,
+  mergeStudyMaterials,
+} from "@/lib/ai/pipeline";
 import { finishTranscriptSchema } from "@/lib/ai/schemas";
 import {
   getLessonMeta,
@@ -13,13 +18,16 @@ import {
   isMaterialStale,
   markMaterialFailed,
   markMaterialGenerating,
+  materialHasContent,
+  parseAnalysisJson,
+  readStoredMaterial,
   releaseLock,
   saveMaterial,
   serializeMaterial,
   touchLock,
   updateTranscript,
 } from "@/lib/ai/store";
-import { computeTranscriptHash } from "@/lib/ai/timestamps";
+import { computeTranscriptHash, coverageEnd, coversDuration } from "@/lib/ai/timestamps";
 import { env } from "@/lib/env";
 import { ApiError, handleApiError, json, parseBody } from "@/lib/http";
 
@@ -30,9 +38,20 @@ function shortError(message: string): string {
   return message.slice(0, 500);
 }
 
+function transcriptStatus(coverage: { start: number; end: number }[], durationSec: number | null): "completed" | "partial" {
+  return coversDuration(coverage, durationSec) ? "completed" : "partial";
+}
+
 /**
- * Finaliza a transcrição e gera a apostila didática (análise + produção).
- * Sem GEMINI_API_KEY o material fica pendente e o status vira partial.
+ * Finaliza a transcrição e gera/complementa a apostila didática.
+ *
+ * - Sem material anterior: gera tudo (análise + produção).
+ * - Com material anterior e trechos novos: analisa SOMENTE o delta e funde ao
+ *   material existente, sem apagar nada (modo "Continuar resumo").
+ * - Sem trechos novos: devolve o material atual sem chamar a IA.
+ *
+ * O status da transcrição só vira `completed` quando a cobertura cobre a aula;
+ * caso contrário fica `partial` para permitir continuar depois.
  */
 export async function POST(request: NextRequest) {
   let releaseSlot: (() => void) | null = null;
@@ -47,14 +66,43 @@ export async function POST(request: NextRequest) {
       throw new ApiError(404, "Sessão de transcrição inválida.");
     }
 
+    const lesson = await getLessonMeta(input.lessonId);
+    if (!lesson) throw new ApiError(404, "Aula não encontrada.");
+
     const currentHash = computeTranscriptHash(transcript.textFull ?? "", segments);
+    const existingMaterial = material && materialHasContent(material) ? readStoredMaterial(material) : null;
+    const existingCoverage = existingMaterial?.meta.coverage ?? [];
+    const analyzedUntilSec = coverageEnd(existingCoverage);
+    const deltaSegments = existingMaterial
+      ? segments.filter((segment) => segment.endSec > analyzedUntilSec + 0.25)
+      : segments;
+
     if (
       transcript.status === "completed" &&
       material?.status === "completed" &&
-      !isMaterialStale(material, currentHash)
+      !isMaterialStale(material, currentHash) &&
+      coversDuration(existingCoverage, lesson.durationSec)
     ) {
       return json(
-        { cached: true, status: "completed", stale: false, material: serializeMaterial(material) },
+        { cached: true, mode: "cached", status: "completed", stale: false, material: serializeMaterial(material) },
+        200,
+        { "Cache-Control": "no-store" },
+      );
+    }
+
+    const releaseCurrentLock = () => releaseLock({ lessonId: input.lessonId, lockedBy: user.id, status: "idle" });
+
+    // Nada novo para analisar: preserva o material e apenas ajusta o status.
+    if (existingMaterial && deltaSegments.length === 0 && !isMaterialStale(material, currentHash)) {
+      const status = transcriptStatus(existingCoverage, lesson.durationSec);
+      await updateTranscript(input.lessonId, {
+        status,
+        lastError: null,
+        completedAt: status === "completed" ? new Date() : null,
+      });
+      await releaseCurrentLock();
+      return json(
+        { mode: "no_new_content", status, stale: false, material: serializeMaterial(material!) },
         200,
         { "Cache-Control": "no-store" },
       );
@@ -85,7 +133,7 @@ export async function POST(request: NextRequest) {
       const message = "GEMINI_API_KEY não configurada.";
       await updateTranscript(input.lessonId, { status: "partial", lastError: message });
       await markMaterialFailed(input.lessonId, message, env.GEMINI_MODEL);
-      await releaseLock({ lessonId: input.lessonId, lockedBy: user.id, status: "idle" });
+      await releaseCurrentLock();
       releaseSlot();
       releaseSlot = null;
       return json(
@@ -100,7 +148,7 @@ export async function POST(request: NextRequest) {
       const message = "Transcrição vazia; nada para resumir.";
       await updateTranscript(input.lessonId, { status: "partial", lastError: message });
       await markMaterialFailed(input.lessonId, message, env.GEMINI_MODEL);
-      await releaseLock({ lessonId: input.lessonId, lockedBy: user.id, status: "idle" });
+      await releaseCurrentLock();
       releaseSlot();
       releaseSlot = null;
       return json(
@@ -110,9 +158,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const lesson = await getLessonMeta(input.lessonId);
-    if (!lesson) throw new ApiError(404, "Aula não encontrada.");
-
     await markMaterialGenerating({
       lessonId: input.lessonId,
       transcriptId: transcript.id,
@@ -121,6 +166,71 @@ export async function POST(request: NextRequest) {
     });
 
     try {
+      const incremental = Boolean(existingMaterial && deltaSegments.length > 0);
+
+      if (incremental && existingMaterial) {
+        const deltaContext: MaterialContext = {
+          lessonTitle: lesson.title,
+          lessonDurationSec: lesson.durationSec,
+          transcriptId: transcript.id,
+          transcriptText: deltaSegments
+            .map((segment) => segment.text.trim())
+            .filter(Boolean)
+            .join(" ")
+            .trim(),
+          segments: deltaSegments.map((segment) => ({
+            id: segment.id,
+            seq: segment.seq,
+            startSec: segment.startSec,
+            endSec: segment.endSec,
+            text: segment.text,
+          })),
+        };
+
+        const delta = await generateMaterialDelta(deltaContext, existingMaterial, { model: env.GEMINI_MODEL });
+        const merged = mergeStudyMaterials(existingMaterial, delta.material, {
+          lessonTitle: lesson.title,
+          transcriptHash: currentHash,
+          transcriptChars: fullText.length,
+          segmentCount: segments.length,
+          analyzedChunks: (existingMaterial.meta.analyzedChunks ?? 0) + delta.analyzedChunks,
+          lessonDurationSec: lesson.durationSec,
+        });
+
+        const previousAnalysis = parseAnalysisJson(material?.analysisJson ?? null);
+        const analysis =
+          previousAnalysis && Array.isArray(previousAnalysis.topics) && Array.isArray(previousAnalysis.warnings)
+            ? mergeAnalyses([previousAnalysis, delta.analysis])
+            : delta.analysis;
+
+        const saved = await saveMaterial({
+          lessonId: input.lessonId,
+          transcriptId: transcript.id,
+          model: env.GEMINI_MODEL,
+          status: "completed",
+          material: merged,
+          analysis,
+          transcriptHash: merged.meta.transcriptHash,
+          pipelineVersion: MATERIAL_PIPELINE_VERSION,
+          generatedById: user.id,
+          lastError: null,
+        });
+
+        const status = transcriptStatus(merged.meta.coverage, lesson.durationSec);
+        await updateTranscript(input.lessonId, {
+          status,
+          lastError: null,
+          completedAt: status === "completed" ? new Date() : null,
+        });
+        await releaseCurrentLock();
+
+        return json(
+          { mode: "continued", status, stale: false, material: serializeMaterial(saved) },
+          200,
+          { "Cache-Control": "no-store" },
+        );
+      }
+
       const context: MaterialContext = {
         lessonTitle: lesson.title,
         lessonDurationSec: lesson.durationSec,
@@ -148,15 +258,17 @@ export async function POST(request: NextRequest) {
         generatedById: user.id,
         lastError: null,
       });
+
+      const status = transcriptStatus(result.material.meta.coverage, lesson.durationSec);
       await updateTranscript(input.lessonId, {
-        status: "completed",
-        completedAt: new Date(),
+        status,
         lastError: null,
+        completedAt: status === "completed" ? new Date() : null,
       });
-      await releaseLock({ lessonId: input.lessonId, lockedBy: user.id, status: "idle" });
+      await releaseCurrentLock();
 
       return json(
-        { status: "completed", stale: false, material: serializeMaterial(saved) },
+        { mode: "full", status, stale: false, material: serializeMaterial(saved) },
         200,
         { "Cache-Control": "no-store" },
       );
