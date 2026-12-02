@@ -9,8 +9,17 @@ import { LessonSidebarList, type LessonSidebarSibling } from "@/components/lesso
 import { prisma } from "@/lib/db";
 import { Badge, Card, ProgressBar } from "@/components/ui";
 
-export default async function WatchPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function WatchPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ t?: string }>;
+}) {
   const { id } = await params;
+  const { t } = await searchParams;
+  const requestedStart = Number(t);
+  const startAtSec = Number.isFinite(requestedStart) && requestedStart > 0 ? Math.floor(requestedStart) : null;
   const user = await currentUser();
   if (!user) redirect("/login");
   const lesson = await getLessonForUser(id, user.id).catch(() => null);
@@ -87,7 +96,7 @@ export default async function WatchPage({ params }: { params: Promise<{ id: stri
                 <p className="mt-2 text-sm text-ink-muted">Este vídeo ainda não possui arquivo disponível no storage.</p>
               </div>
             </div>
-          ) : <VideoPlayer lesson={playerLesson} aiAssistantEnabled={aiAssistantEnabled()} />}
+          ) : <VideoPlayer lesson={playerLesson} aiAssistantEnabled={aiAssistantEnabled()} startAtSec={startAtSec} />}
 
           <div>
             <div className="flex flex-wrap items-center gap-3">

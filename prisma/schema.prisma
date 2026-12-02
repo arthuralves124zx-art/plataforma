@@ -334,6 +334,84 @@ model LessonStudyMaterial {
   @@index([transcriptHash])
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Central de Estudos. Modelos aditivos, ligados por referências lógicas aos
+// ids já existentes (moduleId/lessonId/userId sem FK) para que a funcionalidade
+// possa evoluir sem migração destrutiva nas tabelas base.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Material consolidado de um módulo, produzido a partir dos materiais das aulas
+/// já processadas pelo Assistente de Estudos. Cada seção fica em JSON próprio,
+/// como em LessonStudyMaterial, e `sourceHash` detecta aulas novas/atualizadas.
+model ModuleStudyMaterial {
+  id              String   @id @default(cuid())
+  moduleId        String   @unique
+  status          String   @default("pending") // pending | generating | completed | failed
+  pipelineVersion String   @default("1")
+  sourceHash      String?
+  completedLessons Int     @default(0)
+  totalLessons    Int      @default(0)
+  summaryJson     String?
+  mindMapJson     String?
+  formulasJson    String?
+  conceptsJson    String?
+  examPointsJson  String?
+  reviewJson     String?
+  metaJson        String?
+  generatedById   String?
+  lastError       String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status])
+  @@index([sourceHash])
+}
+
+/// Registro de acesso do aluno a um módulo da Central de Estudos.
+/// Alimenta "Continuar estudando" e o último acesso exibido nos cards.
+model ModuleStudyAccess {
+  id           String   @id @default(cuid())
+  userId       String
+  moduleId     String
+  lastSection  String   @default("summary")
+  viewCount    Int      @default(1)
+  lastViewedAt DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  @@unique([userId, moduleId])
+  @@index([userId, lastViewedAt])
+}
+
+/// Favoritos individuais do aluno. `kind` identifica a seção e `itemId` o item
+/// dentro do material consolidado (ou da aula de origem).
+model StudyFavorite {
+  id          String   @id @default(cuid())
+  userId      String
+  moduleId    String
+  kind        String // formula | concept | topic | exam_point | review | mind_map
+  itemId      String
+  label       String
+  contextJson String?
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, moduleId, kind, itemId])
+  @@index([userId, createdAt])
+  @@index([userId, moduleId])
+}
+
+/// Progresso de consulta dos flashcards de um módulo (quais cartões já vistos).
+model ModuleFlashcardProgress {
+  id        String   @id @default(cuid())
+  userId    String
+  moduleId  String
+  seenJson  String   @default("[]")
+  lastKey   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, moduleId])
+}
+
 /// Lock por aula para evitar transcrições concorrentes da mesma aula.
 model AiProcessingLock {
   id            String    @id @default(cuid())

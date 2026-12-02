@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { toLatex } from "@/lib/math/latex";
 import { buildMindMap } from "./mind-map";
 import {
   MATERIAL_PIPELINE_VERSION,
@@ -608,6 +609,17 @@ export function serializeMaterial(row: {
 }) {
   const hasContent = Boolean(row.summaryJson || row.mindMapJson || row.conceptsJson);
   const material = hasContent ? readStoredMaterial(row) : null;
+  const formulas = material?.formulas
+    ? material.formulas.map((formula) => ({
+        ...formula,
+        expression: toLatex(formula.expression),
+        variables: formula.variables.map((variable) => ({
+          ...variable,
+          symbol: toLatex(variable.symbol),
+          unit: variable.unit ? toLatex(variable.unit) : "",
+        })),
+      }))
+    : null;
   return {
     id: row.id,
     lessonId: row.lessonId,
@@ -621,7 +633,7 @@ export function serializeMaterial(row: {
     updatedAt: row.updatedAt,
     summary: material?.summary ?? null,
     concepts: material?.concepts ?? null,
-    formulas: material?.formulas ?? null,
+    formulas,
     examPoints: material?.examPoints ?? null,
     mindMap: material?.mindMap ?? null,
     review: material?.review ?? null,

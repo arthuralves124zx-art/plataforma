@@ -8,6 +8,7 @@ import {
   BookOpen,
   ChartNoAxesColumnIncreasing,
   ChevronDown,
+  GraduationCap,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -26,6 +27,7 @@ type User = { name: string; email: string; role: string };
 const studentNav = [
   { href: "/dashboard", label: "Início", icon: LayoutDashboard },
   { href: "/materias", label: "Matérias", icon: BookOpen },
+  { href: "/estudos", label: "Central", icon: GraduationCap },
   { href: "/busca", label: "Buscar", icon: Search },
   { href: "/anotacoes", label: "Anotações", icon: PenLine },
   { href: "/progresso", label: "Progresso", icon: ChartNoAxesColumnIncreasing },
@@ -126,7 +128,7 @@ export function AppShell({ user, children }: { user: User; children: React.React
 
       {/* Navegação inferior no mobile */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-surface-border bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden" aria-label="Navegação principal">
-        <div className="mx-auto grid max-w-lg grid-cols-5">
+        <div className="mx-auto grid max-w-lg grid-cols-6">
           {studentNav.map((item) => {
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             const Icon = item.icon;

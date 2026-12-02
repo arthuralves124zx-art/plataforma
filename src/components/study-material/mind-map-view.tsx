@@ -16,6 +16,7 @@ import { cn } from "@/lib/cn";
 import type { MindMapNode, StudyMindMap } from "@/lib/ai/material-schema";
 import { MathText } from "./math-text";
 import { SeekButton } from "./seek-button";
+import { FavoriteStar, SourceBadge } from "./study-actions";
 
 const NODE_W = 176;
 const NODE_H = 56;
@@ -122,11 +123,17 @@ export function MindMapView({
   onSeek,
   onOpenReference,
   lessonTitle,
+  onSeekNode,
+  isFavorite,
+  onToggleFavorite,
 }: {
   mindMap: StudyMindMap;
   onSeek: (seconds: number) => void;
   onOpenReference: (ref: { type: "topic" | "concept" | "formula"; id: string }) => void;
   lessonTitle: string;
+  onSeekNode?: (lessonId: string, seconds: number) => void;
+  isFavorite?: (kind: string, id: string) => boolean;
+  onToggleFavorite?: (item: { kind: string; id: string; label: string; lessonId?: string; startSec?: number }) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(collectCollapsible(mindMap.root)));
   const [selectedId, setSelectedId] = useState<string | null>(mindMap.root.id);
@@ -165,6 +172,12 @@ export function MindMapView({
       return next;
     });
   };
+
+  const selectedSeek =
+    selected?.source && onSeekNode
+      ? (seconds: number) => onSeekNode(selected.source!.lessonId, seconds)
+      : onSeek;
+  const selectedKind = selected?.ref?.type === "concept" ? "concept" : selected?.ref?.type === "formula" ? "formula" : "topic";
 
   return (
     <section className="space-y-4">
@@ -334,7 +347,7 @@ export function MindMapView({
                         )}
                         title={node.label}
                       >
-                        {node.label}
+                        <MathText text={node.label} />
                       </span>
                       {node.kind !== "detail" && (
                         <span className={cn("mt-0.5 block truncate text-[9px]", node.kind === "root" ? "text-white/70" : "text-ink-faint")}>
@@ -367,9 +380,10 @@ export function MindMapView({
               <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-brand-300">
                 {selected.kind === "root" ? lessonTitle : selected.kind === "detail" ? "Detalhe do mapa" : "Explicação do nó"}
               </p>
-              <h4 className="mt-1 font-display text-sm font-bold text-ink">{selected.label}</h4>
+              <h4 className="mt-1 font-display text-sm font-bold text-ink"><MathText text={selected.label} /></h4>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              {selected.source && <SourceBadge source={selected.source} compact />}
               {selected.ref && (
                 <button
                   type="button"
@@ -379,7 +393,21 @@ export function MindMapView({
                   Abrir no material <ChevronRight className="h-3 w-3" />
                 </button>
               )}
-              <SeekButton time={selected.time} onSeek={onSeek} />
+              <SeekButton time={selected.time} onSeek={selectedSeek} />
+              {selected.ref && (
+                <FavoriteStar
+                  active={isFavorite?.(selectedKind, selected.ref.id)}
+                  onClick={onToggleFavorite
+                    ? () => onToggleFavorite({
+                        kind: selectedKind,
+                        id: selected.ref!.id,
+                        label: selected.label,
+                        lessonId: selected.source?.lessonId,
+                        startSec: selected.time?.startSec,
+                      })
+                    : undefined}
+                />
+              )}
             </div>
           </div>
           {selected.detail ? (

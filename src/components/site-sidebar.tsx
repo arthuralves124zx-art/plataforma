@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   BookOpen,
   ChartNoAxesColumnIncreasing,
+  GraduationCap,
   LayoutDashboard,
   PenLine,
   PlugZap,
@@ -40,6 +41,7 @@ function resolveActiveId(pathname: string) {
   if (pathname.startsWith("/progresso")) return "progresso";
   if (pathname.startsWith("/anotacoes")) return "anotacoes";
   if (pathname.startsWith("/busca")) return "busca";
+  if (pathname.startsWith("/estudos")) return "estudos";
   if (
     pathname.startsWith("/materias") ||
     pathname.startsWith("/modulos") ||
@@ -83,6 +85,7 @@ export function SiteSidebar({
       items: [
         { id: "inicio", label: "Início", href: "/dashboard", icon: <LayoutDashboard /> },
         { id: "materias", label: "Matérias", href: "/materias", icon: <BookOpen /> },
+        { id: "estudos", label: "Central de Estudos", href: "/estudos", icon: <GraduationCap /> },
         { id: "busca", label: "Buscar", href: "/busca", icon: <Search /> },
         { id: "anotacoes", label: "Anotações", href: "/anotacoes", icon: <PenLine /> },
         { id: "progresso", label: "Progresso", href: "/progresso", icon: <ChartNoAxesColumnIncreasing /> },

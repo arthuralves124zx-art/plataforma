@@ -26,6 +26,7 @@ import {
   SummaryView,
 } from "./material-views";
 import { MindMapView } from "./mind-map-view";
+import { MathText } from "./math-text";
 import type { StudyMaterialView } from "./material-types";
 
 type TabId = "summary" | "concepts" | "formulas" | "examPoints" | "mindMap" | "review" | "flashcards";
@@ -148,7 +149,7 @@ export function MaterialPanel({
           <ul className="mt-1.5 space-y-1">
             {warnings.map((warning, index) => (
               <li key={`${index}-${warning.slice(0, 24)}`} className="text-[11px] leading-relaxed text-ink-muted">
-                {warning}
+                <MathText text={warning} />
               </li>
             ))}
           </ul>

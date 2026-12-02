@@ -28,10 +28,34 @@ import type {
   TimeRef,
 } from "@/lib/ai/material-schema";
 import { EXAM_CATEGORY_LABEL, EMPHASIS_LABEL } from "./material-types";
-import { MathFormula, MathText } from "./math-text";
+import { MathFormula, MathInline, MathText, MathValue } from "./math-text";
 import { ProvenanceBadge, SeekButton } from "./seek-button";
+import { FavoriteStar, SourceBadge } from "./study-actions";
 
 type Seek = (seconds: number) => void;
+type SeekLesson = (lessonId: string, seconds: number) => void;
+
+export type FavoritePayload = {
+  kind: string;
+  id: string;
+  label: string;
+  lessonId?: string;
+  startSec?: number;
+};
+
+export type HubExtras = {
+  onSeekLesson?: SeekLesson;
+  isFavorite?: (kind: string, id: string) => boolean;
+  onToggleFavorite?: (item: FavoritePayload) => void;
+};
+
+function itemSeek(
+  onSeek: Seek,
+  onSeekLesson: SeekLesson | undefined,
+  source: { lessonId: string } | null | undefined,
+): Seek {
+  return source && onSeekLesson ? (seconds) => onSeekLesson(source.lessonId, seconds) : onSeek;
+}
 
 function SectionShell({
   icon,
@@ -146,8 +170,8 @@ function RelationsList({
         <li key={`${index}-${relation.term.slice(0, 24)}`} className="flex flex-wrap items-start gap-2 text-xs leading-relaxed text-ink">
           <ArrowRight className="mt-0.5 h-3 w-3 shrink-0 text-brand-300" />
           <span>
-            <strong className="font-semibold text-brand-200">{relation.term}</strong>
-            {relation.description ? <span className="text-ink-muted"> — {relation.description}</span> : null}
+            <strong className="font-semibold text-brand-200"><MathText text={relation.term} /></strong>
+            {relation.description ? <span className="text-ink-muted"> — <MathText text={relation.description} /></span> : null}
           </span>
           <SeekButton time={relation.time} onSeek={onSeek} compact />
         </li>
@@ -156,7 +180,19 @@ function RelationsList({
   );
 }
 
-function TopicBlock({ topic, depth, onSeek }: { topic: SummaryTopic; depth: number; onSeek: Seek }) {
+function TopicBlock({
+  topic,
+  depth,
+  onSeek,
+  extras,
+}: {
+  topic: SummaryTopic;
+  depth: number;
+  onSeek: Seek;
+  extras: HubExtras;
+}) {
+  const seek = itemSeek(onSeek, extras.onSeekLesson, topic.source);
+  const favoriteKind = "topic";
   return (
     <article
       id={`material-topic-${topic.id}`}
@@ -175,11 +211,26 @@ function TopicBlock({ topic, depth, onSeek }: { topic: SummaryTopic; depth: numb
           >
             {depth === 0 ? <BookOpen className="h-3.5 w-3.5" /> : "•"}
           </span>
-          <h4 className={cn("font-display font-bold", depth === 0 ? "text-sm text-ink" : "text-xs text-ink")}>{topic.title}</h4>
+          <h4 className={cn("font-display font-bold", depth === 0 ? "text-sm text-ink" : "text-xs text-ink")}>
+            <MathText text={topic.title} />
+          </h4>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {topic.source && <SourceBadge source={topic.source} compact />}
           <ProvenanceBadge provenance={topic.provenance} />
-          <SeekButton time={topic.time} onSeek={onSeek} />
+          <SeekButton time={topic.time} onSeek={seek} />
+          <FavoriteStar
+            active={extras.isFavorite?.(favoriteKind, topic.id)}
+            onClick={extras.onToggleFavorite
+              ? () => extras.onToggleFavorite!({
+                  kind: favoriteKind,
+                  id: topic.id,
+                  label: topic.title,
+                  lessonId: topic.source?.lessonId,
+                  startSec: topic.time?.startSec,
+                })
+              : undefined}
+          />
         </div>
       </div>
 
@@ -218,7 +269,7 @@ function TopicBlock({ topic, depth, onSeek }: { topic: SummaryTopic; depth: numb
       {topic.examples.length > 0 && (
         <div className="mt-3">
           <Field label="Exemplos">
-            <ExampleList examples={topic.examples} onSeek={onSeek} />
+            <ExampleList examples={topic.examples} onSeek={seek} />
           </Field>
         </div>
       )}
@@ -226,7 +277,7 @@ function TopicBlock({ topic, depth, onSeek }: { topic: SummaryTopic; depth: numb
       {topic.relations.length > 0 && (
         <div className="mt-3">
           <Field label="Relações com outros conteúdos">
-            <RelationsList relations={topic.relations} onSeek={onSeek} />
+            <RelationsList relations={topic.relations} onSeek={seek} />
           </Field>
         </div>
       )}
@@ -234,7 +285,7 @@ function TopicBlock({ topic, depth, onSeek }: { topic: SummaryTopic; depth: numb
       {topic.children.length > 0 && (
         <div className="mt-4 space-y-3 border-l border-surface-border pl-3">
           {topic.children.map((child) => (
-            <TopicBlock key={child.id} topic={child} depth={depth + 1} onSeek={onSeek} />
+            <TopicBlock key={child.id} topic={child} depth={depth + 1} onSeek={onSeek} extras={extras} />
           ))}
         </div>
       )}
@@ -242,7 +293,16 @@ function TopicBlock({ topic, depth, onSeek }: { topic: SummaryTopic; depth: numb
   );
 }
 
-export function SummaryView({ summary, onSeek }: { summary: StudySummary; onSeek: Seek }) {
+export function SummaryView({
+  summary,
+  onSeek,
+  onSeekLesson,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  summary: StudySummary;
+  onSeek: Seek;
+} & HubExtras) {
   return (
     <SectionShell
       icon={<BookOpen className="h-4 w-4 text-brand-300" />}
@@ -257,7 +317,13 @@ export function SummaryView({ summary, onSeek }: { summary: StudySummary; onSeek
       ) : (
         <div className="space-y-3">
           {summary.topics.map((topic) => (
-            <TopicBlock key={topic.id} topic={topic} depth={0} onSeek={onSeek} />
+            <TopicBlock
+              key={topic.id}
+              topic={topic}
+              depth={0}
+              onSeek={onSeek}
+              extras={{ onSeekLesson, isFavorite, onToggleFavorite }}
+            />
           ))}
         </div>
       )}
@@ -265,7 +331,16 @@ export function SummaryView({ summary, onSeek }: { summary: StudySummary; onSeek
   );
 }
 
-export function ConceptsView({ concepts, onSeek }: { concepts: StudyConcept[]; onSeek: Seek }) {
+export function ConceptsView({
+  concepts,
+  onSeek,
+  onSeekLesson,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  concepts: StudyConcept[];
+  onSeek: Seek;
+} & HubExtras) {
   return (
     <SectionShell
       icon={<Lightbulb className="h-4 w-4 text-aqua-300" />}
@@ -276,17 +351,32 @@ export function ConceptsView({ concepts, onSeek }: { concepts: StudyConcept[]; o
         <p className="text-xs text-ink-muted">Nenhum conceito destacado nesta aula.</p>
       ) : (
         <div className="grid gap-3 lg:grid-cols-2">
-          {concepts.map((concept) => (
+          {concepts.map((concept) => {
+            const seek = itemSeek(onSeek, onSeekLesson, concept.source);
+            return (
             <article
               key={concept.id}
               id={`material-concept-${concept.id}`}
               className="scroll-mt-24 rounded-2xl border border-surface-border bg-surface/50 p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <h4 className="font-display text-sm font-bold text-aqua-200">{concept.term}</h4>
+                <h4 className="font-display text-sm font-bold text-aqua-200"><MathText text={concept.term} /></h4>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {concept.source && <SourceBadge source={concept.source} compact />}
                   <ProvenanceBadge provenance={concept.provenance} />
-                  <SeekButton time={concept.time} onSeek={onSeek} />
+                  <SeekButton time={concept.time} onSeek={seek} />
+                  <FavoriteStar
+                    active={isFavorite?.("concept", concept.id)}
+                    onClick={onToggleFavorite
+                      ? () => onToggleFavorite({
+                          kind: "concept",
+                          id: concept.id,
+                          label: concept.term,
+                          lessonId: concept.source?.lessonId,
+                          startSec: concept.time?.startSec,
+                        })
+                      : undefined}
+                  />
                 </div>
               </div>
               <p className="mt-2 text-[10px] font-bold uppercase tracking-wider text-ink-faint">Definição</p>
@@ -314,14 +404,14 @@ export function ConceptsView({ concepts, onSeek }: { concepts: StudyConcept[]; o
               {concept.examples.length > 0 && (
                 <div className="mt-3">
                   <Field label="Exemplos">
-                    <ExampleList examples={concept.examples} onSeek={onSeek} />
+                    <ExampleList examples={concept.examples} onSeek={seek} />
                   </Field>
                 </div>
               )}
               {concept.relations.length > 0 && (
                 <div className="mt-3">
                   <Field label="Relações">
-                    <RelationsList relations={concept.relations} onSeek={onSeek} />
+                    <RelationsList relations={concept.relations} onSeek={seek} />
                   </Field>
                 </div>
               )}
@@ -330,14 +420,24 @@ export function ConceptsView({ concepts, onSeek }: { concepts: StudyConcept[]; o
                 <ProvenanceNote provenance="exam_complement" text={concept.examComplement} title="Complemento para provas" />
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </SectionShell>
   );
 }
 
-export function FormulasView({ formulas, onSeek }: { formulas: StudyFormula[]; onSeek: Seek }) {
+export function FormulasView({
+  formulas,
+  onSeek,
+  onSeekLesson,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  formulas: StudyFormula[];
+  onSeek: Seek;
+} & HubExtras) {
   return (
     <SectionShell
       icon={<Sigma className="h-4 w-4 text-aqua-300" />}
@@ -348,17 +448,32 @@ export function FormulasView({ formulas, onSeek }: { formulas: StudyFormula[]; o
         <p className="text-xs text-ink-muted">Nenhuma fórmula identificada nesta aula.</p>
       ) : (
         <div className="space-y-3">
-          {formulas.map((formula) => (
+          {formulas.map((formula) => {
+            const seek = itemSeek(onSeek, onSeekLesson, formula.source);
+            return (
             <article
               key={formula.id}
               id={`material-formula-${formula.id}`}
               className="scroll-mt-24 rounded-2xl border border-surface-border bg-surface/50 p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <h4 className="font-display text-sm font-bold text-ink">{formula.name}</h4>
+                <h4 className="font-display text-sm font-bold text-ink"><MathText text={formula.name} /></h4>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {formula.source && <SourceBadge source={formula.source} compact />}
                   <ProvenanceBadge provenance={formula.provenance} />
-                  <SeekButton time={formula.time} onSeek={onSeek} />
+                  <SeekButton time={formula.time} onSeek={seek} />
+                  <FavoriteStar
+                    active={isFavorite?.("formula", formula.id)}
+                    onClick={onToggleFavorite
+                      ? () => onToggleFavorite({
+                          kind: "formula",
+                          id: formula.id,
+                          label: formula.name,
+                          lessonId: formula.source?.lessonId,
+                          startSec: formula.time?.startSec,
+                        })
+                      : undefined}
+                  />
                 </div>
               </div>
 
@@ -378,9 +493,9 @@ export function FormulasView({ formulas, onSeek }: { formulas: StudyFormula[]; o
                     <tbody>
                       {formula.variables.map((variable, index) => (
                         <tr key={`${variable.symbol}-${index}`} className="border-b border-surface-border/60 last:border-0">
-                          <td className="py-1.5 pr-3 font-mono text-aqua-200">{variable.symbol}</td>
-                          <td className="py-1.5 pr-3 text-ink-muted">{variable.meaning}</td>
-                          <td className="py-1.5 text-ink-muted">{variable.unit || "—"}</td>
+                          <td className="py-1.5 pr-3 text-aqua-200"><MathInline value={variable.symbol} /></td>
+                          <td className="py-1.5 pr-3 text-ink-muted"><MathText text={variable.meaning} /></td>
+                          <td className="py-1.5 text-ink-muted">{variable.unit ? <MathValue value={variable.unit} /> : "—"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -436,7 +551,8 @@ export function FormulasView({ formulas, onSeek }: { formulas: StudyFormula[]; o
                 <ProvenanceNote provenance="exam_complement" text={formula.examComplement} title="Complemento para provas" />
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </SectionShell>
@@ -456,7 +572,16 @@ const CATEGORY_ORDER = [
   "outro",
 ];
 
-export function ExamPointsView({ points, onSeek }: { points: StudyExamPoint[]; onSeek: Seek }) {
+export function ExamPointsView({
+  points,
+  onSeek,
+  onSeekLesson,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  points: StudyExamPoint[];
+  onSeek: Seek;
+} & HubExtras) {
   const grouped = useMemo(() => {
     const map = new Map<string, StudyExamPoint[]>();
     for (const point of points) {
@@ -489,8 +614,10 @@ export function ExamPointsView({ points, onSeek }: { points: StudyExamPoint[]; o
                 <span className="text-[10px] text-ink-faint">{group.items.length} item(ns)</span>
               </div>
               <ul className="space-y-2">
-                {group.items.map((point) => (
-                  <li key={point.id} className="flex flex-wrap items-start gap-2 rounded-lg bg-canvas/40 px-3 py-2">
+                {group.items.map((point) => {
+                  const seek = itemSeek(onSeek, onSeekLesson, point.source);
+                  return (
+                  <li key={point.id} id={`material-exam_point-${point.id}`} className="scroll-mt-24 flex flex-wrap items-start gap-2 rounded-lg bg-canvas/40 px-3 py-2">
                     <span
                       className={cn(
                         "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full",
@@ -500,11 +627,25 @@ export function ExamPointsView({ points, onSeek }: { points: StudyExamPoint[]; o
                     />
                     <MathText text={point.text} className="min-w-0 flex-1 text-xs leading-relaxed text-ink" />
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {point.source && <SourceBadge source={point.source} compact />}
                       <ProvenanceBadge provenance={point.provenance} />
-                      <SeekButton time={point.time} onSeek={onSeek} compact />
+                      <SeekButton time={point.time} onSeek={seek} compact />
+                      <FavoriteStar
+                        active={isFavorite?.("exam_point", point.id)}
+                        onClick={onToggleFavorite
+                          ? () => onToggleFavorite({
+                              kind: "exam_point",
+                              id: point.id,
+                              label: point.text.slice(0, 120),
+                              lessonId: point.source?.lessonId,
+                              startSec: point.time?.startSec,
+                            })
+                          : undefined}
+                      />
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             </div>
           ))}
@@ -518,33 +659,65 @@ function ReviewList({
   title,
   items,
   onSeek,
+  onSeekLesson,
   tone,
+  isFavorite,
+  onToggleFavorite,
 }: {
   title: string;
   items: StudyReview["keyPoints"];
   onSeek: Seek;
   tone: "brand" | "aqua" | "amber";
-}) {
+  isFavorite?: (kind: string, id: string) => boolean;
+  onToggleFavorite?: (item: FavoritePayload) => void;
+} & Pick<HubExtras, "onSeekLesson">) {
   if (!items.length) return null;
   const border = tone === "aqua" ? "border-aqua-400/20" : tone === "amber" ? "border-amber-500/20" : "border-brand-500/20";
   return (
     <div className={cn("rounded-2xl border bg-surface/50 p-4", border)}>
       <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">{title}</h4>
       <ul className="space-y-2">
-        {items.map((item) => (
-          <li key={item.id} className="flex flex-wrap items-start gap-2 text-xs leading-relaxed text-ink">
+        {items.map((item) => {
+          const seek = itemSeek(onSeek, onSeekLesson, item.source);
+          return (
+          <li key={item.id} id={`material-review-${item.id}`} className="scroll-mt-24 flex flex-wrap items-start gap-2 text-xs leading-relaxed text-ink">
             <span className="min-w-0 flex-1">
               <MathText text={item.text} />
             </span>
-            <SeekButton time={item.time} onSeek={onSeek} compact />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {item.source && <SourceBadge source={item.source} compact />}
+              <SeekButton time={item.time} onSeek={seek} compact />
+              <FavoriteStar
+                active={isFavorite?.("review", item.id)}
+                onClick={onToggleFavorite
+                  ? () => onToggleFavorite({
+                      kind: "review",
+                      id: item.id,
+                      label: item.text.slice(0, 120),
+                      lessonId: item.source?.lessonId,
+                      startSec: item.time?.startSec,
+                    })
+                  : undefined}
+              />
+            </div>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-export function ReviewView({ review, onSeek }: { review: StudyReview; onSeek: Seek }) {
+export function ReviewView({
+  review,
+  onSeek,
+  onSeekLesson,
+  isFavorite,
+  onToggleFavorite,
+}: {
+  review: StudyReview;
+  onSeek: Seek;
+} & HubExtras) {
   return (
     <SectionShell
       icon={<Layers className="h-4 w-4 text-brand-300" />}
@@ -552,10 +725,10 @@ export function ReviewView({ review, onSeek }: { review: StudyReview; onSeek: Se
       description="Uma versão compacta do essencial para revisar antes da prova."
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <ReviewList title="Principais assuntos" items={review.keyPoints} onSeek={onSeek} tone="brand" />
-        <ReviewList title="Conceitos indispensáveis" items={review.mustKnowConcepts} onSeek={onSeek} tone="aqua" />
-        <ReviewList title="Fórmulas essenciais" items={review.essentialFormulas} onSeek={onSeek} tone="amber" />
-        <ReviewList title="Relações entre conteúdos" items={review.relations} onSeek={onSeek} tone="brand" />
+        <ReviewList title="Principais assuntos" items={review.keyPoints} onSeek={onSeek} onSeekLesson={onSeekLesson} tone="brand" isFavorite={isFavorite} onToggleFavorite={onToggleFavorite} />
+        <ReviewList title="Conceitos indispensáveis" items={review.mustKnowConcepts} onSeek={onSeek} onSeekLesson={onSeekLesson} tone="aqua" isFavorite={isFavorite} onToggleFavorite={onToggleFavorite} />
+        <ReviewList title="Fórmulas essenciais" items={review.essentialFormulas} onSeek={onSeek} onSeekLesson={onSeekLesson} tone="amber" isFavorite={isFavorite} onToggleFavorite={onToggleFavorite} />
+        <ReviewList title="Relações entre conteúdos" items={review.relations} onSeek={onSeek} onSeekLesson={onSeekLesson} tone="brand" isFavorite={isFavorite} onToggleFavorite={onToggleFavorite} />
       </div>
       {review.finalSynthesis && (
         <div className="rounded-2xl border border-brand-500/30 bg-brand-gradient/[0.08] p-4">
@@ -697,7 +870,9 @@ export function FlashcardsView({ cards, onSeek }: { cards: StudyFlashcard[]; onS
               className={cn("block flex-1 leading-relaxed", flipped ? "text-sm text-ink" : "font-display text-base font-semibold text-ink")}
             />
             {!flipped && current.hint && (
-              <p className="mt-3 text-[11px] italic leading-relaxed text-ink-faint">Dica: {current.hint}</p>
+              <p className="mt-3 text-[11px] italic leading-relaxed text-ink-faint">
+                Dica: <MathText text={current.hint} />
+              </p>
             )}
             <p className={cn("mt-4 text-[10px] font-semibold uppercase tracking-wider", flipped ? "text-aqua-300" : "text-ink-faint")}>
               {flipped ? "Clique para ver a pergunta" : "Clique para revelar a resposta"}

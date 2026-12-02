@@ -198,7 +198,7 @@ describe("normalizeMaterial", () => {
     expect(material.concepts.map((concept) => concept.term)).toContain("Teorema");
     expect(material.formulas).toHaveLength(2);
     expect(material.formulas.map((formula) => formula.name)).toContain("Volume do cubo");
-    expect(material.formulas[0].expression).toBe("A = 6a^2");
+    expect(material.formulas[0].expression).toBe("A = 6a^{2}");
 
     // Conteúdo complementar para prova é identificado sem afirmar que cairá na prova.
     expect(material.examPoints.some((point) => point.text.includes("vai cair na prova"))).toBe(false);

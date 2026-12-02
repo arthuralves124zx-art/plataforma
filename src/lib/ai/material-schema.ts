@@ -283,6 +283,12 @@ export type TimeRef = {
   approximate: boolean;
 };
 
+/** Aula de origem de um item consolidado da Central de Estudos. */
+export type StudySourceRef = {
+  lessonId: string;
+  lessonTitle: string;
+};
+
 export type StudyExample = {
   description: string;
   provenance: Provenance;
@@ -308,6 +314,7 @@ export type SummaryTopic = {
   relations: StudyRelation[];
   time: TimeRef | null;
   provenance: Provenance;
+  source?: StudySourceRef | null;
   children: SummaryTopic[];
 };
 
@@ -329,6 +336,7 @@ export type StudyConcept = {
   examComplement: string;
   time: TimeRef | null;
   provenance: Provenance;
+  source?: StudySourceRef | null;
 };
 
 export type StudyFormula = {
@@ -345,6 +353,7 @@ export type StudyFormula = {
   examComplement: string;
   time: TimeRef | null;
   provenance: Provenance;
+  source?: StudySourceRef | null;
 };
 
 export type StudyExamPoint = {
@@ -354,12 +363,14 @@ export type StudyExamPoint = {
   emphasis: z.infer<typeof emphasisSchema>;
   time: TimeRef | null;
   provenance: Provenance;
+  source?: StudySourceRef | null;
 };
 
 export type ReviewItem = {
   id: string;
   text: string;
   time: TimeRef | null;
+  source?: StudySourceRef | null;
 };
 
 export type StudyReview = {
@@ -378,6 +389,7 @@ export type StudyFlashcard = {
   tags: string[];
   time: TimeRef | null;
   provenance: Provenance;
+  source?: StudySourceRef | null;
 };
 
 export type MindMapReference = {
@@ -392,6 +404,7 @@ export type MindMapNode = {
   kind: "root" | "topic" | "concept" | "formula" | "detail";
   ref: MindMapReference | null;
   time: TimeRef | null;
+  source?: StudySourceRef | null;
   children: MindMapNode[];
 };
 

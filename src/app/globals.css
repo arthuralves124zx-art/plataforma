@@ -240,3 +240,33 @@ video::-webkit-media-controls {
   border: 0 !important;
   border-radius: 0 !important;
 }
+
+/* ── KaTeX: fórmulas responsivas em todo o site ──────────────────────────── */
+.katex {
+  font-size: 1.04em;
+}
+
+/* Equações longas rolam dentro do próprio bloco em vez de estourar a página. */
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.12rem 0;
+}
+
+.math-display {
+  scrollbar-width: thin;
+}
+
+.math-inline {
+  scrollbar-width: thin;
+}
+
+/* No papel não há rolagem: deixa a equação inteira visível. */
+@media print {
+  .katex-display,
+  .math-display,
+  .math-inline {
+    overflow: visible !important;
+  }
+}

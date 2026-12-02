@@ -22,6 +22,7 @@ import {
   type TimeRef,
 } from "./material-schema";
 import { buildMindMap } from "./mind-map";
+import { toLatex } from "@/lib/math/latex";
 import { buildAnalysisPrompt, buildMaterialPrompt, buildTimedTranscript } from "./prompts";
 import {
   computeTranscriptHash,
@@ -480,7 +481,7 @@ function mergeAnalysisFormulas(
       merged.push({
         id: slugId("formula", mention.name, counter++),
         name: mention.name,
-        expression: mention.expression.trim(),
+        expression: toLatex(mention.expression),
         variables: [],
         whenToUse: topic.summary,
         unitNotes: "",
@@ -638,11 +639,11 @@ export function normalizeMaterial(ai: AiMaterial, ctx: NormalizeContext): Stored
     return {
       id: slugId("formula", formula.name, index),
       name: formula.name,
-      expression: formula.expression.replace(/^\$+|\$+$/g, "").trim(),
+      expression: toLatex(formula.expression),
       variables: (formula.variables ?? []).slice(0, 20).map((variable) => ({
-        symbol: variable.symbol,
+        symbol: toLatex(variable.symbol),
         meaning: variable.meaning,
-        unit: variable.unit ?? "",
+        unit: variable.unit ? toLatex(variable.unit) : "",
       })),
       whenToUse: formula.whenToUse,
       unitNotes: formula.unitNotes,

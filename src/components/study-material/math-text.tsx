@@ -1,77 +1,105 @@
 "use client";
 
-import katex from "katex";
 import { useMemo } from "react";
 import { cn } from "@/lib/cn";
+import { splitMathText } from "@/lib/math/latex";
+import { renderMathToHtml } from "@/lib/math/katex";
 
-function renderTex(expression: string, displayMode: boolean): string | null {
-  const trimmed = expression.trim().replace(/^\$+|\$+$/g, "").trim();
-  if (!trimmed) return null;
-  try {
-    return katex.renderToString(trimmed, {
-      displayMode,
-      throwOnError: false,
-      strict: false,
-      trust: false,
-      output: "html",
-    });
-  } catch {
-    return null;
-  }
+function MathFallback({
+  value,
+  display,
+  className,
+}: {
+  value: string;
+  display: boolean;
+  className?: string;
+}) {
+  return (
+    <code
+      title="Não foi possível renderizar esta fórmula; exibindo o texto original."
+      className={cn(
+        "break-words border border-amber-400/20 bg-amber-400/[0.06] font-mono text-amber-100/90",
+        display ? "my-2 block w-full overflow-x-auto rounded-lg px-3 py-2 text-xs" : "inline rounded px-1 py-0.5 text-[0.92em]",
+        className,
+      )}
+    >
+      {value}
+    </code>
+  );
 }
 
-export function MathFormula({ expression, className }: { expression: string; className?: string }) {
-  const html = useMemo(() => renderTex(expression, true), [expression]);
-  if (!html) {
-    return (
-      <code className={cn("block overflow-x-auto rounded-lg bg-black/30 px-3 py-2 text-xs text-aqua-200", className)}>
-        {expression}
-      </code>
-    );
-  }
+export function MathInline({ value, className }: { value: string; className?: string }) {
+  const html = useMemo(() => renderMathToHtml(value, false), [value]);
+  if (!html) return <MathFallback value={value} display={false} className={className} />;
   return (
-    <div
-      className={cn("overflow-x-auto rounded-lg bg-black/25 px-3 py-2 text-ink [&_.katex]:text-[1.02rem]", className)}
+    <span
+      className={cn("math-inline inline-block max-w-full overflow-x-auto overflow-y-hidden align-middle", className)}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
 }
 
-type Part = { type: "text"; value: string } | { type: "math"; value: string; display: boolean };
+const MATH_HINT = /[\\/^_=+*×÷·√πθαβγλμσφωΔΣ∞²³¹⁰-⁹%]/;
 
-function splitMath(text: string): Part[] {
-  const parts: Part[] = [];
-  const pattern = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push({ type: "text", value: text.slice(lastIndex, match.index) });
-    }
-    parts.push({ type: "math", value: (match[1] ?? match[2] ?? "").trim(), display: Boolean(match[1]) });
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < text.length) parts.push({ type: "text", value: text.slice(lastIndex) });
-  return parts;
+/**
+ * Renderiza um valor curto como matemática quando ele parece notação
+ * (m/s², N·m, \theta), mas mantém palavras comuns (metros, radianos) como texto.
+ */
+export function MathValue({ value, className }: { value: string; className?: string }) {
+  if (!value.trim()) return null;
+  if (!MATH_HINT.test(value)) return <span className={className}>{value}</span>;
+  return <MathInline value={value} className={className} />;
 }
 
-/** Renderiza texto com fórmulas inline ($...$) e em bloco ($$...$$). */
+/** Equação em bloco, centralizada e com rolagem horizontal quando necessário. */
+export function MathFormula({ expression, className }: { expression: string; className?: string }) {
+  const html = useMemo(() => renderMathToHtml(expression, true), [expression]);
+  if (!html) return <MathFallback value={expression} display className={className} />;
+  return (
+    <div
+      className={cn(
+        "math-display w-full max-w-full overflow-x-auto overflow-y-hidden rounded-lg bg-black/25 px-3 py-2 text-ink [&_.katex-display]:my-0",
+        className,
+      )}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
+type RenderedPart =
+  | { type: "text"; value: string; display: false }
+  | { type: "math"; value: string; display: boolean; html: string | null };
+
+/** Renderiza texto com fórmulas inline ($...$) e em bloco ($$...$$ ou \[...\]). */
 export function MathText({ text, className }: { text: string; className?: string }) {
-  const parts = useMemo(() => splitMath(text), [text]);
+  const parts = useMemo<RenderedPart[]>(
+    () =>
+      splitMathText(text).map((part) =>
+        part.type === "math"
+          ? { type: "math", value: part.value, display: part.display, html: renderMathToHtml(part.value, part.display) }
+          : { type: "text", value: part.value, display: false },
+      ),
+    [text],
+  );
+
   if (!parts.some((part) => part.type === "math")) {
     return <span className={className}>{text}</span>;
   }
+
   return (
     <span className={className}>
       {parts.map((part, index) => {
         if (part.type === "text") return <span key={index}>{part.value}</span>;
-        const html = renderTex(part.value, part.display);
-        if (!html) return <code key={index}>{part.value}</code>;
+        if (!part.html) return <MathFallback key={index} value={part.value} display={part.display} />;
         return (
           <span
             key={index}
-            className={part.display ? "my-2 block overflow-x-auto" : "inline-block align-middle"}
-            dangerouslySetInnerHTML={{ __html: html }}
+            className={
+              part.display
+                ? "math-display my-3 block w-full max-w-full overflow-x-auto text-center"
+                : "math-inline inline-block max-w-full overflow-x-auto overflow-y-hidden align-middle"
+            }
+            dangerouslySetInnerHTML={{ __html: part.html }}
           />
         );
       })}

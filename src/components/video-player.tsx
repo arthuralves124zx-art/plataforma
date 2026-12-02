@@ -117,11 +117,14 @@ function isIOS(): boolean {
 export function VideoPlayer({
   lesson,
   aiAssistantEnabled = false,
+  startAtSec = null,
 }: {
   lesson: PlayerLesson;
   aiAssistantEnabled?: boolean;
+  startAtSec?: number | null;
 }) {
   const router = useRouter();
+  const startAt = Number.isFinite(startAtSec) && (startAtSec ?? 0) > 0 ? Math.floor(startAtSec!) : null;
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -344,19 +347,19 @@ export function VideoPlayer({
     completingRef.current = false;
     readyRef.current = false;
     durationRef.current = lesson.durationSec ?? 0;
-    positionRef.current = resume;
+    positionRef.current = startAt ?? resume;
     setCompleted(Boolean(lesson.progress?.completed));
     setSaving(false);
     setSaveError(null);
-    setCurrentTime(resume);
+    setCurrentTime(startAt ?? resume);
     setDuration(lesson.durationSec ?? 0);
     setBuffered(0);
     setPlaying(false);
-    setResumeHint(resume > 5 ? resume : null);
+    setResumeHint(startAt === null && resume > 5 ? resume : null);
     setLoading(true);
     setMessage("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lesson.id]);
+  }, [lesson.id, startAt]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -479,7 +482,12 @@ export function VideoPlayer({
       const videoDuration = Number.isFinite(video.duration) ? video.duration : 0;
       durationRef.current = videoDuration || lesson.durationSec || 0;
       setDuration(durationRef.current);
-      if (resume > 5 && resume < (videoDuration || Infinity) - 10) {
+      if (startAt !== null && startAt < (videoDuration || Infinity) - 2) {
+        video.currentTime = startAt;
+        positionRef.current = startAt;
+        setCurrentTime(startAt);
+        setResumeHint(null);
+      } else if (resume > 5 && resume < (videoDuration || Infinity) - 10) {
         video.currentTime = resume;
         positionRef.current = resume;
         setCurrentTime(resume);
