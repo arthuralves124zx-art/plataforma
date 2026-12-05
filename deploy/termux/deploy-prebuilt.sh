@@ -38,13 +38,30 @@ mem() { free -m | awk 'NR==2 {printf "RAM livre: %s MB | swap livre: ", $4} NR==
 [ -f "$TARBALL" ] || die "tarball não encontrado: $TARBALL"
 [ -d "$APP" ] || die "repo não encontrado: $APP"
 
+# O `sv down` manda TERM no processo do proot, mas o proot não repassa ao
+# Next: o servidor continua respondendo. Se isso acontecer, encerra o proot
+# (que tem --kill-on-exit) para garantir a troca segura do `.next`.
+stop_lumina() {
+  sv down lumina >/dev/null 2>&1 || true
+  for _ in $(seq 1 8); do
+    curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1 || return 0
+    sleep 1
+  done
+  local pid
+  pid=$(sv status lumina 2>/dev/null | sed -n 's/^run: lumina: (pid \([0-9]*\)).*/\1/p')
+  if [ -n "$pid" ]; then
+    log "sv down não encerrou (proot ignora TERM); encerrando pid $pid"
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  for _ in $(seq 1 10); do
+    curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1 || return 0
+    sleep 1
+  done
+  return 1
+}
+
 log "parando lumina"
-sv down lumina >/dev/null 2>&1 || true
-sleep 2
-# Trocar o `.next` com o servidor rodando corrompe chunks em uso.
-if curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1; then
-  die "lumina ainda responde após sv down; abortando para não trocar o build em execução"
-fi
+stop_lumina || die "não foi possível parar a lumina; build não foi trocado"
 mem
 
 log "atualizando código (origin/main)"
@@ -136,7 +153,7 @@ if [ "$ok" = "1" ]; then
 fi
 
 log "health falhou — rollback para o build anterior"
-sv down lumina >/dev/null 2>&1 || true
+stop_lumina || true
 restore_previous_build
 sv up lumina >/dev/null 2>&1 || true
 tail -n 40 "$HOME/logs/lumina/current" 2>/dev/null
