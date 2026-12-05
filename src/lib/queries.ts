@@ -9,6 +9,8 @@ export async function getCatalog() {
     include: {
       _count: { select: { modules: true } },
       modules: {
+        // Módulo vazio (só existe no seed) também não é disponibilizado.
+        where: { lessons: { some: {} } },
         include: {
           _count: { select: { lessons: true } },
           lessons: { select: { parentLessonId: true } },
@@ -40,6 +42,8 @@ export async function getSubject(slugOrId: string) {
     },
     include: {
       modules: {
+        // Um módulo sem aula não aparece na matéria nem na contagem de módulos.
+        where: { lessons: { some: {} } },
         orderBy: [{ front: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
         include: { _count: { select: { lessons: true } }, lessons: { select: { id: true, parentLessonId: true } } },
       },
@@ -161,6 +165,7 @@ export async function getDashboard(userId: string) {
     }),
     prisma.lessonProgress.findMany({ where: { userId } }),
     prisma.module.findMany({
+      where: { lessons: { some: {} } },
       orderBy: { updatedAt: "desc" },
       take: 6,
       include: {
@@ -262,6 +267,7 @@ export async function searchCatalog(query: string) {
       },
     }),
     prisma.module.findMany({
+      where: { lessons: { some: {} } },
       include: {
         subject: true,
         _count: { select: { lessons: true } },

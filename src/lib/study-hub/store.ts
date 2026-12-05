@@ -365,6 +365,8 @@ export async function listModuleCards(
 ): Promise<ModuleCardListResponse> {
   const [modules, completedRows, moduleMaterials, accesses, favoriteCounts, progressRows] = await Promise.all([
     prisma.module.findMany({
+      // Módulo sem aula não entra na Central de Estudos.
+      where: { lessons: { some: {} } },
       select: {
         id: true,
         name: true,
@@ -740,6 +742,7 @@ export async function searchStudyHub(query: string, userId: string): Promise<Stu
 
   const [modules, moduleMaterials, lessonMaterialRows] = await Promise.all([
     prisma.module.findMany({
+      where: { lessons: { some: {} } },
       select: { id: true, name: true, subject: { select: { name: true, accent: true } } },
     }),
     prisma.moduleStudyMaterial.findMany({ where: { status: "completed" } }),
