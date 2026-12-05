@@ -27,6 +27,7 @@ ROOTFS=${ROOTFS:-$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs}
 APP=${APP:-$ROOTFS/root/lumina}
 TARBALL=${1:-$HOME/luminn-next.tar.gz}
 SVDIR=${SVDIR:-$PREFIX/var/service}
+export SVDIR
 HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:3000/api/health}
 NODE_HEAP=${NODE_HEAP:-768}
 
@@ -39,7 +40,11 @@ mem() { free -m | awk 'NR==2 {printf "RAM livre: %s MB | swap livre: ", $4} NR==
 
 log "parando lumina"
 sv down lumina >/dev/null 2>&1 || true
-sleep 1
+sleep 2
+# Trocar o `.next` com o servidor rodando corrompe chunks em uso.
+if curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1; then
+  die "lumina ainda responde após sv down; abortando para não trocar o build em execução"
+fi
 mem
 
 log "atualizando código (origin/main)"

@@ -2,9 +2,9 @@
   Build no PC + envio do .next pronto para o S9/Termux (nunca compila no celular).
 
   Uso:
-    pwsh -File deploy/termux/push-from-pc.ps1                # build + deploy
-    pwsh -File deploy/termux/push-from-pc.ps1 -SkipBuild     # usa .next atual
-    pwsh -File deploy/termux/push-from-pc.ps1 -HostName 192.168.0.5 -Port 8022
+    powershell -File deploy/termux/push-from-pc.ps1                # build + deploy
+    powershell -File deploy/termux/push-from-pc.ps1 -SkipBuild     # usa .next atual
+    powershell -File deploy/termux/push-from-pc.ps1 -HostName 192.168.0.5 -Port 8022
 #>
 [CmdletBinding()]
 param(
@@ -19,7 +19,6 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $repo
 
-$rootfs = "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/ubuntu/rootfs"
 $tarball = Join-Path $env:TEMP "opencode\luminn-next.tar.gz"
 $remoteTar = "/data/data/com.termux/files/home/luminn-next.tar.gz"
 $remoteDir = "/data/data/com.termux/files/home/deploy/termux"
@@ -39,20 +38,31 @@ tar -czf $tarball --exclude=.next/cache --exclude=.next/types --exclude=.next/tr
 if ($LASTEXITCODE -ne 0) { throw "tar falhou" }
 "BUILD_ID=$((Get-Content .next\BUILD_ID).Trim()) · pacote=$([math]::Round((Get-Item $tarball).Length/1MB,1)) MB"
 
-$sshBase = @(
+$sshArgs = @(
   "-i", $KeyPath, "-p", "$Port",
+  "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+  "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
+  "-o", "LogLevel=ERROR"
+)
+$scpArgs = @(
+  "-i", $KeyPath, "-P", "$Port",
   "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
   "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL",
   "-o", "LogLevel=ERROR"
 )
 
 Write-Host "== enviando para $HostName ==" -ForegroundColor Cyan
-ssh @sshBase "$User@$HostName" "mkdir -p $remoteDir"
-scp @(@("-i", $KeyPath, "-P", "$Port", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL", "-o", "LogLevel=ERROR")) $tarball "$remoteTar"
-scp @(@("-i", $KeyPath, "-P", "$Port", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL", "-o", "LogLevel=ERROR")) "deploy\termux\deploy-prebuilt.sh" "$User@$HostName`:$remoteDir/deploy-prebuilt.sh"
+& ssh @sshArgs "$User@$HostName" "mkdir -p $remoteDir"
+if ($LASTEXITCODE -ne 0) { throw "ssh falhou ao preparar $remoteDir" }
+
+& scp @scpArgs $tarball "$User@$HostName`:$remoteTar"
+if ($LASTEXITCODE -ne 0) { throw "scp do build falhou" }
+
+& scp @scpArgs "deploy\termux\deploy-prebuilt.sh" "$User@$HostName`:$remoteDir/deploy-prebuilt.sh"
+if ($LASTEXITCODE -ne 0) { throw "scp do script de deploy falhou" }
 
 Write-Host "== deploy no S9 ==" -ForegroundColor Cyan
-ssh @sshBase "$User@$HostName" "sed -i 's/\r$//' $remoteDir/deploy-prebuilt.sh; chmod +x $remoteDir/deploy-prebuilt.sh; bash $remoteDir/deploy-prebuilt.sh $remoteTar"
+& ssh @sshArgs "$User@$HostName" "sed -i 's/\r$//' $remoteDir/deploy-prebuilt.sh; chmod +x $remoteDir/deploy-prebuilt.sh; bash $remoteDir/deploy-prebuilt.sh $remoteTar"
 if ($LASTEXITCODE -ne 0) { throw "deploy remoto falhou (veja a saída acima)" }
 
 Write-Host "== validando https ==" -ForegroundColor Cyan
