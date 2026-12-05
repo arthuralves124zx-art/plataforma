@@ -6,4 +6,12 @@ export async function register() {
     const { startImportWorker } = await import("./lib/importer/worker");
     await startImportWorker();
   }
+
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { startQuestionImportWorker } = await import("./lib/questions/importer/worker");
+    await startQuestionImportWorker();
+
+    const { startLessonQuestionWorker } = await import("./lib/questions/generation/lesson-worker");
+    await startLessonQuestionWorker();
+  }
 }

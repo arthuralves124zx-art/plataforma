@@ -1,5 +1,6 @@
 import { prisma } from "../src/lib/db";
 import { slugify } from "../src/lib/validation";
+import { seedQuestionBankTaxonomy } from "./question-taxonomy";
 
 const catalog = [
   {
@@ -62,6 +63,7 @@ async function main() {
     }
   }
   console.log("Catálogo inicial criado/verificado: 2 matérias, 10 módulos.");
+  await seedQuestionBankTaxonomy();
 }
 
 main()

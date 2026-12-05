@@ -26,6 +26,20 @@ const raw = z.object({
   AI_MAX_CHUNK_MB: z.coerce.number().positive().default(2),
   AI_RATE_LIMIT_PER_MIN: z.coerce.number().int().positive().default(30),
   AI_RATE_LIMIT_PER_DAY: z.coerce.number().int().positive().default(500),
+  // Geração de questões no Centro de Estudos. O flag global é AI_ASSISTANT_ENABLED.
+  OPENROUTER_API_KEY: z.string().optional(),
+  OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
+  OPENROUTER_MATH_MODEL: z.string().min(1).default("nvidia/nemotron-3-ultra-550b-a55b:free"),
+  GEMINI_QUESTION_MODEL: z.string().min(1).default("gemini-3.8-flash"),
+  GROQ_QUESTION_MODEL: z.string().min(1).default("openai/gpt-oss-120b"),
+  // Chave separada para o fallback de questões (não consome a cota da transcrição).
+  GROQ_QUESTION_API_KEY: z.string().optional(),
+  QUESTION_AI_MAX_QUESTIONS: z.coerce.number().int().positive().default(10),
+  QUESTION_AI_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+  /// Quantas questões o Assistente tenta gerar por aula concluída.
+  LESSON_QUESTION_COUNT: z.coerce.number().int().min(1).max(10).default(6),
+  /// Limite de questões em uma avaliação de fechamento de módulo.
+  MODULE_REVIEW_MAX_QUESTIONS: z.coerce.number().int().positive().default(30),
 });
 
 export const env = raw.parse({
@@ -52,6 +66,16 @@ export const env = raw.parse({
   AI_MAX_CHUNK_MB: process.env.AI_MAX_CHUNK_MB,
   AI_RATE_LIMIT_PER_MIN: process.env.AI_RATE_LIMIT_PER_MIN,
   AI_RATE_LIMIT_PER_DAY: process.env.AI_RATE_LIMIT_PER_DAY,
+  OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+  OPENROUTER_BASE_URL: process.env.OPENROUTER_BASE_URL,
+  OPENROUTER_MATH_MODEL: process.env.OPENROUTER_MATH_MODEL,
+  GEMINI_QUESTION_MODEL: process.env.GEMINI_QUESTION_MODEL,
+  GROQ_QUESTION_MODEL: process.env.GROQ_QUESTION_MODEL,
+  GROQ_QUESTION_API_KEY: process.env.GROQ_QUESTION_API_KEY,
+  QUESTION_AI_MAX_QUESTIONS: process.env.QUESTION_AI_MAX_QUESTIONS,
+  QUESTION_AI_TIMEOUT_MS: process.env.QUESTION_AI_TIMEOUT_MS,
+  LESSON_QUESTION_COUNT: process.env.LESSON_QUESTION_COUNT,
+  MODULE_REVIEW_MAX_QUESTIONS: process.env.MODULE_REVIEW_MAX_QUESTIONS,
 });
 
 export const isProd = process.env.NODE_ENV === "production";

@@ -3,10 +3,14 @@
 import { useMemo, type MouseEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Bookmark,
   BookOpen,
   ChartNoAxesColumnIncreasing,
+  ClipboardList,
   GraduationCap,
   LayoutDashboard,
+  LibraryBig,
+  NotebookPen,
   PenLine,
   PlugZap,
   Search,
@@ -37,7 +41,12 @@ const sidebarGlass = {
 function resolveActiveId(pathname: string) {
   if (pathname.startsWith("/admin/conteudo")) return "admin-conteudo";
   if (pathname.startsWith("/admin/integracoes")) return "admin-integracoes";
+  if (pathname.startsWith("/admin/questoes")) return "admin-questoes";
   if (pathname.startsWith("/admin")) return "admin";
+  if (pathname.startsWith("/banco-questoes/caderno-erros")) return "banco-caderno";
+  if (pathname.startsWith("/banco-questoes/favoritas")) return "banco-favoritas";
+  if (pathname.startsWith("/banco-questoes/desempenho")) return "banco-desempenho";
+  if (pathname.startsWith("/banco-questoes")) return "banco";
   if (pathname.startsWith("/progresso")) return "progresso";
   if (pathname.startsWith("/anotacoes")) return "anotacoes";
   if (pathname.startsWith("/busca")) return "busca";
@@ -91,13 +100,31 @@ export function SiteSidebar({
         { id: "progresso", label: "Progresso", href: "/progresso", icon: <ChartNoAxesColumnIncreasing /> },
       ],
     };
-    if (user.role !== "ADMIN") return [student];
+    const questions: GlassNavGroup = {
+      label: "Questões",
+      items: [
+        {
+          id: "banco",
+          label: "Banco de Questões",
+          href: "/banco-questoes",
+          icon: <LibraryBig />,
+          children: [
+            { id: "banco-caderno", label: "Caderno de erros", href: "/banco-questoes/caderno-erros", icon: <NotebookPen /> },
+            { id: "banco-favoritas", label: "Favoritas", href: "/banco-questoes/favoritas", icon: <Bookmark /> },
+            { id: "banco-desempenho", label: "Desempenho", href: "/banco-questoes/desempenho", icon: <ChartNoAxesColumnIncreasing /> },
+          ],
+        },
+      ],
+    };
+    if (user.role !== "ADMIN") return [student, questions];
     return [
       student,
+      questions,
       {
         label: "Administração",
         items: [
           { id: "admin", label: "Visão geral", href: "/admin", icon: <ShieldCheck /> },
+          { id: "admin-questoes", label: "Questões", href: "/admin/questoes", icon: <ClipboardList /> },
           { id: "admin-conteudo", label: "Conteúdo", href: "/admin/conteudo", icon: <Settings2 /> },
           { id: "admin-integracoes", label: "Integrações", href: "/admin/integracoes", icon: <PlugZap /> },
         ],

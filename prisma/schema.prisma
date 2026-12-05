@@ -16,17 +16,22 @@ datasource db {
 }
 
 model User {
-  id           String           @id @default(cuid())
-  name         String
-  email        String           @unique
-  passwordHash String
-  role         String           @default("STUDENT")
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
-  sessions     Session[]
-  progress     LessonProgress[]
-  activities   WatchActivity[]
-  notes        LessonNote[]
+  id                 String              @id @default(cuid())
+  name               String
+  email              String              @unique
+  passwordHash       String
+  role               String              @default("STUDENT")
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  sessions           Session[]
+  progress           LessonProgress[]
+  activities         WatchActivity[]
+  notes              LessonNote[]
+  questionAttempts   QuestionAttempt[]
+  questionProgress   QuestionProgress[]
+  questionFavorites  QuestionFavorite[]
+  questionImports    QuestionImportJob[]
+  questionActivities QuestionActivity[]
 }
 
 model Session {
@@ -42,17 +47,20 @@ model Session {
 }
 
 model Subject {
-  id          String          @id @default(cuid())
-  name        String
-  slug        String          @unique
-  description String          @default("")
-  icon        String          @default("Atom")
-  accent      String          @default("#8b7cff")
-  sortOrder   Int             @default(0)
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
-  modules     Module[]
-  topics      TelegramTopic[]
+  id                 String             @id @default(cuid())
+  name               String
+  slug               String             @unique
+  description        String             @default("")
+  icon               String             @default("Atom")
+  accent             String             @default("#8b7cff")
+  sortOrder          Int                @default(0)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  modules            Module[]
+  topics             TelegramTopic[]
+  questionTopics     QuestionTopic[]
+  questions          Question[]
+  questionActivities QuestionActivity[]
 
   @@index([sortOrder])
 }
@@ -344,24 +352,24 @@ model LessonStudyMaterial {
 /// já processadas pelo Assistente de Estudos. Cada seção fica em JSON próprio,
 /// como em LessonStudyMaterial, e `sourceHash` detecta aulas novas/atualizadas.
 model ModuleStudyMaterial {
-  id              String   @id @default(cuid())
-  moduleId        String   @unique
-  status          String   @default("pending") // pending | generating | completed | failed
-  pipelineVersion String   @default("1")
-  sourceHash      String?
-  completedLessons Int     @default(0)
-  totalLessons    Int      @default(0)
-  summaryJson     String?
-  mindMapJson     String?
-  formulasJson    String?
-  conceptsJson    String?
-  examPointsJson  String?
-  reviewJson     String?
-  metaJson        String?
-  generatedById   String?
-  lastError       String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id               String   @id @default(cuid())
+  moduleId         String   @unique
+  status           String   @default("pending") // pending | generating | completed | failed
+  pipelineVersion  String   @default("1")
+  sourceHash       String?
+  completedLessons Int      @default(0)
+  totalLessons     Int      @default(0)
+  summaryJson      String?
+  mindMapJson      String?
+  formulasJson     String?
+  conceptsJson     String?
+  examPointsJson   String?
+  reviewJson       String?
+  metaJson         String?
+  generatedById    String?
+  lastError        String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@index([status])
   @@index([sourceHash])
@@ -424,4 +432,319 @@ model AiProcessingLock {
   lastError     String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Banco de questões — modelos aditivos. Nenhuma tabela existente é alterada
+// além das relações de User/Subject acima. Dados de aluno são sempre filtrados
+// por userId nas rotas; aqui não há atalhos de "questão global do aluno".
+// ---------------------------------------------------------------------------
+
+model Institution {
+  id              String              @id @default(cuid())
+  name            String              @unique
+  slug            String              @unique
+  active          Boolean             @default(true)
+  createdAt       DateTime            @default(now())
+  exams           Exam[]
+  questions       Question[]
+  questionImports QuestionImportJob[]
+}
+
+/// Uma prova/aplicação. `source*` guarda metadados do PDF importado; o binário
+/// fica em storage/questions via resolveInside (mesma abstração dos outros arquivos).
+model Exam {
+  id               String              @id @default(cuid())
+  institutionId    String
+  name             String
+  year             Int
+  sourceFileName   String?
+  sourceStorageKey String?
+  sourceSize       Int?
+  sourceHash       String?             @unique
+  createdAt        DateTime            @default(now())
+  institution      Institution         @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  questions        Question[]
+  questionImports  QuestionImportJob[]
+
+  @@index([institutionId, year])
+}
+
+/// Árvore de assuntos: subject -> topic (assunto) -> children (subassuntos).
+model QuestionTopic {
+  id                 String             @id @default(cuid())
+  subjectId          String
+  parentId           String?
+  name               String
+  /// Slug determinístico dentro da matéria; usado pelo seed e pela classificação.
+  slug               String             @default("")
+  sortOrder          Int                @default(0)
+  createdAt          DateTime           @default(now())
+  subject            Subject            @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  parent             QuestionTopic?     @relation("QuestionTopicTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children           QuestionTopic[]    @relation("QuestionTopicTree")
+  questions          Question[]
+  questionActivities QuestionActivity[]
+
+  @@unique([subjectId, slug])
+  @@index([subjectId, parentId])
+}
+
+model Question {
+  id                String               @id @default(cuid())
+  examId            String?
+  institutionId     String?
+  subjectId         String?
+  topicId           String?
+  statement         String
+  /// JSON: [{ "key": "A", "text": "..." }, ...]
+  alternatives      String
+  /// A..E. Null quando o gabarito oficial não foi encontrado.
+  correctOption     String?
+  resolution        String?
+  explanation       String?
+  /// Explicação em linguagem simples gerada pela IA (nunca altera o enunciado).
+  simpleExplanation String?
+  difficulty        String               @default("medio") // facil | medio | dificil
+  originalNumber    Int?
+  year              Int?
+  /// Hash determinístico de enunciado + alternativas para detectar duplicatas.
+  sourceHash        String               @unique
+  /// Origem: import | lesson | manual (questões geradas pelas videoaulas usam "lesson").
+  origin            String               @default("import")
+  /// Vínculo lógico (sem FK, como LessonTranscript/LessonStudyMaterial).
+  moduleId          String?
+  lessonId          String?
+  /// Subassunto livre além do QuestionTopic.
+  subtopic          String?
+  /// Identifica o lote de geração que criou a questão.
+  generationKey     String?
+  /// Provedor e modelo usados na geração (auditoria de custo).
+  provider          String?
+  model             String?
+  /// Nota heurística de qualidade (0-100) usada na seleção de fechamento.
+  qualityScore      Int                  @default(0)
+  status            String               @default("draft") // draft | review | approved | rejected
+  needsReview       Boolean              @default(false)
+  reviewReason      String?
+  ocrUsed           Boolean              @default(false)
+  sourcePage        Int?
+  extractedText     String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  exam              Exam?                @relation(fields: [examId], references: [id], onDelete: SetNull)
+  institution       Institution?         @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+  subject           Subject?             @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  topic             QuestionTopic?       @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  assets            QuestionAsset[]
+  attempts          QuestionAttempt[]
+  progress          QuestionProgress[]
+  favorites         QuestionFavorite[]
+  importItems       QuestionImportItem[]
+
+  @@index([status, subjectId, year])
+  @@index([status, institutionId, year])
+  @@index([topicId])
+  @@index([needsReview])
+  @@index([moduleId, difficulty, status])
+  @@index([lessonId])
+  @@index([origin, createdAt])
+}
+
+model QuestionAsset {
+  id         String   @id @default(cuid())
+  questionId String
+  /// image | graph | table | formula | support_text
+  kind       String
+  storageKey String?
+  mimeType   String?
+  /// LaTeX ou texto de apoio (nunca substitui a imagem original).
+  content    String?
+  caption    String?
+  page       Int?
+  position   Int      @default(0)
+  width      Int?
+  height     Int?
+  createdAt  DateTime @default(now())
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId, position])
+}
+
+/// Histórico imutável: cada confirmação gera uma linha. Usado para "evolução".
+model QuestionAttempt {
+  id             String   @id @default(cuid())
+  userId         String
+  questionId     String
+  selectedOption String
+  correct        Boolean
+  createdAt      DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question       Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, questionId])
+}
+
+/// Uma linha por (aluno, questão): evita contar a mesma questão duas vezes no
+/// aproveitamento mesmo quando o aluno refaz a questão (o histórico permanece).
+model QuestionProgress {
+  id           String   @id @default(cuid())
+  userId       String
+  questionId   String
+  attemptCount Int      @default(0)
+  correct      Boolean  @default(false)
+  lastSelected String?
+  firstAt      DateTime @default(now())
+  lastAt       DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question     Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, questionId])
+  @@index([userId, correct])
+  @@index([userId, lastAt])
+}
+
+model QuestionFavorite {
+  id         String   @id @default(cuid())
+  userId     String
+  questionId String
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, questionId])
+  @@index([userId, createdAt])
+}
+
+/// Fila persistente de importação de provas, espelhando ImportJob/ImportItem.
+model QuestionImportJob {
+  id                 String               @id @default(cuid())
+  adminId            String
+  fileName           String
+  sourceStorageKey   String
+  sourceSize         Int
+  gabaritoFileName   String?
+  gabaritoStorageKey String?
+  gabaritoSize       Int?
+  institutionId      String?
+  examId             String?
+  status             String               @default("queued") // queued|running|completed|failed|cancelled
+  phase              String               @default("upload") // upload|extract|classify|done
+  total              Int                  @default(0)
+  processed          Int                  @default(0)
+  failed             Int                  @default(0)
+  duplicates         Int                  @default(0)
+  currentItem        String?
+  error              String?
+  attempts           Int                  @default(0)
+  cancelRequested    Boolean              @default(false)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  admin              User                 @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  institution        Institution?         @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+  exam               Exam?                @relation(fields: [examId], references: [id], onDelete: SetNull)
+  items              QuestionImportItem[]
+
+  @@index([status, createdAt])
+}
+
+model QuestionImportItem {
+  id          String            @id @default(cuid())
+  jobId       String
+  questionId  String?
+  number      Int?
+  status      String            @default("pending") // pending|draft|duplicate|failed
+  error       String?
+  sourceHash  String?
+  needsReview Boolean           @default(false)
+  createdAt   DateTime          @default(now())
+  job         QuestionImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  question    Question?         @relation(fields: [questionId], references: [id], onDelete: SetNull)
+
+  @@index([jobId, status])
+}
+
+/// Atividade personalizada gerada por IA no Centro de Estudos.
+/// Separada do banco curado (`Question`) para não poluir o acervo oficial.
+model QuestionActivity {
+  id            String                 @id @default(cuid())
+  userId        String
+  subjectId     String
+  topicId       String?
+  /// Vínculo lógico com o módulo quando é um fechamento de módulo.
+  moduleId      String?
+  /// generated (atividade avulsa) | module_review (fechamento de módulo)
+  kind          String                 @default("generated")
+  /// Título exibido no histórico (ex.: "Fechamento · Funções").
+  title         String?
+  /// facil | medio | dificil | misto
+  difficulty    String
+  /// ready | completed
+  status        String                 @default("ready")
+  /// openrouter | gemini (auditoria de custo/roteamento)
+  provider      String
+  model         String
+  answeredCount Int                    @default(0)
+  correctCount  Int                    @default(0)
+  scorePercent  Int                    @default(0)
+  createdAt     DateTime               @default(now())
+  completedAt   DateTime?
+  user          User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject       Subject                @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topic         QuestionTopic?         @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  items         QuestionActivityItem[]
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+  @@index([moduleId, kind])
+}
+
+/// Snapshot imutável das questões de uma atividade gerada.
+model QuestionActivityItem {
+  id             String           @id @default(cuid())
+  activityId     String
+  position       Int
+  /// Questão do banco central que originou este item (quando aplicável).
+  questionId     String?
+  statement      String
+  /// JSON: [{ "key": "A", "text": "..." }, ...]
+  alternatives   String
+  correctOption  String
+  explanation    String
+  reasoning      String
+  topicName      String
+  selectedOption String?
+  correct        Boolean?
+  answeredAt     DateTime?
+  activity       QuestionActivity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, position])
+  @@index([activityId])
+  @@index([questionId])
+}
+
+/// Controle de idempot�ncia da gera��o de quest�es por aula conclu�da.
+/// Garante uma �nica gera��o por aula (e permite regenerar quando a fonte muda).
+model LessonQuestionGeneration {
+  id            String    @id @default(cuid())
+  lessonId      String    @unique
+  moduleId      String?
+  subjectId     String?
+  /// pending | generating | completed | partial | skipped | failed
+  status        String    @default("pending")
+  questionCount Int       @default(0)
+  provider      String?
+  model         String?
+  /// Hash da fonte (transcri��o + material) usada para detectar mudan�a.
+  sourceHash    String?
+  lastError     String?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status])
+  @@index([moduleId])
+  @@index([sourceHash])
 }

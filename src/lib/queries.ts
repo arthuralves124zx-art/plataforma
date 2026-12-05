@@ -3,6 +3,8 @@ import { ApiError } from "./http";
 
 export async function getCatalog() {
   const subjects = await prisma.subject.findMany({
+    // Matérias sem nenhuma aula não são disponibilizadas na plataforma.
+    where: { modules: { some: { lessons: { some: {} } } } },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     include: {
       _count: { select: { modules: true } },
@@ -31,7 +33,11 @@ export async function getCatalog() {
 
 export async function getSubject(slugOrId: string) {
   const subject = await prisma.subject.findFirst({
-    where: { OR: [{ id: slugOrId }, { slug: slugOrId }] },
+    // Matéria sem aula não é disponibilizada, mesmo por acesso direto.
+    where: {
+      OR: [{ id: slugOrId }, { slug: slugOrId }],
+      modules: { some: { lessons: { some: {} } } },
+    },
     include: {
       modules: {
         orderBy: [{ front: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
@@ -262,7 +268,7 @@ export async function searchCatalog(query: string) {
         lessons: { select: { parentLessonId: true } },
       },
     }),
-    prisma.subject.findMany(),
+    prisma.subject.findMany({ where: { modules: { some: { lessons: { some: {} } } } } }),
   ]);
 
   const matches = (...values: Array<string | null | undefined>) =>

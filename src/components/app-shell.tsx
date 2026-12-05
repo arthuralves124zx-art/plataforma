@@ -10,6 +10,7 @@ import {
   ChevronDown,
   GraduationCap,
   LayoutDashboard,
+  LibraryBig,
   LogOut,
   Menu,
   PenLine,
@@ -27,10 +28,10 @@ type User = { name: string; email: string; role: string };
 const studentNav = [
   { href: "/dashboard", label: "Início", icon: LayoutDashboard },
   { href: "/materias", label: "Matérias", icon: BookOpen },
+  { href: "/banco-questoes", label: "Questões", icon: LibraryBig },
   { href: "/estudos", label: "Central", icon: GraduationCap },
-  { href: "/busca", label: "Buscar", icon: Search },
-  { href: "/anotacoes", label: "Anotações", icon: PenLine },
   { href: "/progresso", label: "Progresso", icon: ChartNoAxesColumnIncreasing },
+  { href: "/busca", label: "Buscar", icon: Search },
 ];
 
 export function AppShell({ user, children }: { user: User; children: React.ReactNode }) {

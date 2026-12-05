@@ -12,9 +12,14 @@
 #
 # Padrão do tarball: $HOME/luminn-next.tar.gz
 #
-# Etapas: para o serviço -> git reset para origin/main -> troca o `.next`
-# (guarda o anterior em `.next.prev-deploy`) -> prisma db push -> db:fronts
-# -> sobe o serviço -> valida /api/health (rollback do build se falhar).
+# Etapas: para o serviço -> git reset para origin/main -> instala dependências
+# novas (heap limitado) -> regenera o Prisma se o schema mudou -> troca o
+# `.next` (guarda o anterior em `.next.prev-deploy`) -> prisma db push ->
+# db:fronts -> sobe o serviço -> valida /api/health (rollback se falhar).
+#
+# O banco de dados NÃO é tocado por este script: `prisma db push` só aplica
+# mudanças aditivas de schema. Progresso de aluno, atividades e notas ficam
+# intactos.
 
 set -uo pipefail
 
@@ -23,9 +28,11 @@ APP=${APP:-$ROOTFS/root/lumina}
 TARBALL=${1:-$HOME/luminn-next.tar.gz}
 SVDIR=${SVDIR:-$PREFIX/var/service}
 HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:3000/api/health}
+NODE_HEAP=${NODE_HEAP:-768}
 
 log() { printf '\n== %s ==\n' "$*"; }
 die() { printf 'ERRO: %s\n' "$*" >&2; exit 1; }
+mem() { free -m | awk 'NR==2 {printf "RAM livre: %s MB | swap livre: ", $4} NR==3 {printf "%s MB\n", $4}'; }
 
 [ -f "$TARBALL" ] || die "tarball não encontrado: $TARBALL"
 [ -d "$APP" ] || die "repo não encontrado: $APP"
@@ -33,36 +40,78 @@ die() { printf 'ERRO: %s\n' "$*" >&2; exit 1; }
 log "parando lumina"
 sv down lumina >/dev/null 2>&1 || true
 sleep 1
+mem
 
 log "atualizando código (origin/main)"
+PREV_HEAD=$(git -C "$APP" rev-parse HEAD)
 git -C "$APP" fetch --quiet origin main || die "git fetch falhou"
 git -C "$APP" reset --hard --quiet origin/main || die "git reset falhou"
-printf 'HEAD=%s\n' "$(git -C "$APP" rev-parse --short HEAD)"
+HEAD_NOW=$(git -C "$APP" rev-parse --short HEAD)
+printf 'HEAD=%s (antes %s)\n' "$HEAD_NOW" "$(printf '%.7s' "$PREV_HEAD")"
+
+# Só instala/gera quando o commit mudou esses arquivos — evita RAM e tempo
+# desnecessários em deploys que só mexem em código.
+changed() {
+  ! git -C "$APP" diff --quiet "$PREV_HEAD" HEAD -- "$1" 2>/dev/null
+}
+
+deps_changed=0
+if [ "$PREV_HEAD" != "$HEAD_NOW" ] && { changed package.json || changed package-lock.json; }; then
+  deps_changed=1
+  log "instalando dependências (heap ${NODE_HEAP} MB, sem scripts nativos)"
+  proot-distro login ubuntu -- bash -lc \
+    "cd /root/lumina && export PATH=/root/node22/bin:\$PATH && NODE_OPTIONS=--max-old-space-size=$NODE_HEAP npm install --no-audit --no-fund --ignore-scripts" \
+    || die "npm install falhou"
+  mem
+fi
+
+schema_changed=0
+if changed prisma/schema.prisma; then
+  schema_changed=1
+fi
+
+# `--ignore-scripts` acima pula o postinstall do @prisma/client; gerar sempre
+# que dependências ou schema mudaram garante o client correto para o banco.
+if [ "$deps_changed" = "1" ] || [ "$schema_changed" = "1" ]; then
+  log "regenerando cliente Prisma (heap ${NODE_HEAP} MB)"
+  proot-distro login ubuntu -- bash -lc \
+    "cd /root/lumina && export PATH=/root/node22/bin:\$PATH && NODE_OPTIONS=--max-old-space-size=$NODE_HEAP ./node_modules/.bin/prisma generate" \
+    || die "prisma generate falhou"
+  mem
+fi
 
 log "guardando build anterior"
 rm -rf "$APP/.next.prev-deploy"
 if [ -d "$APP/.next" ]; then mv "$APP/.next" "$APP/.next.prev-deploy"; fi
 
+restore_previous_build() {
+  [ -d "$APP/.next.prev-deploy" ] || return 0
+  rm -rf "$APP/.next"
+  cp -a "$APP/.next.prev-deploy" "$APP/.next"
+}
+
 log "extraindo build pré-compilado"
 mkdir -p "$APP/.next"
-tar -xzf "$TARBALL" -C "$APP" || die "falha ao extrair o tarball"
+tar -xzf "$TARBALL" -C "$APP" || {
+  restore_previous_build
+  die "falha ao extrair o tarball"
+}
 
 if [ ! -s "$APP/.next/BUILD_ID" ]; then
   log "BUILD_ID ausente — restaurando build anterior"
-  rm -rf "$APP/.next"
-  [ -d "$APP/.next.prev-deploy" ] && mv "$APP/.next.prev-deploy" "$APP/.next"
+  restore_previous_build
   die "build enviado está incompleto"
 fi
 printf 'BUILD_ID=%s\n' "$(cat "$APP/.next/BUILD_ID")"
 
-log "schema do banco"
+log "schema do banco (aditivo, sem apagar dados)"
 proot-distro login ubuntu -- bash -lc \
-  'cd /root/lumina && export PATH=/root/node22/bin:$PATH && ./node_modules/.bin/prisma db push --skip-generate' \
-  || die "prisma db push falhou"
+  'cd /root/lumina && set -a && . ./.env.production && set +a && export PATH=/root/node22/bin:$PATH && ./node_modules/.bin/prisma db push --skip-generate' \
+  || { restore_previous_build; sv up lumina >/dev/null 2>&1 || true; die "prisma db push falhou"; }
 
 log "aplicando frentes didáticas"
 proot-distro login ubuntu -- bash -lc \
-  'cd /root/lumina && export PATH=/root/node22/bin:$PATH && npm run db:fronts' \
+  'cd /root/lumina && set -a && . ./.env.production && set +a && export PATH=/root/node22/bin:$PATH && npm run db:fronts' \
   || printf 'AVISO: db:fronts falhou (app continua no ar)\n'
 
 log "subindo lumina"
@@ -83,10 +132,7 @@ fi
 
 log "health falhou — rollback para o build anterior"
 sv down lumina >/dev/null 2>&1 || true
-if [ -d "$APP/.next.prev-deploy" ]; then
-  rm -rf "$APP/.next"
-  cp -a "$APP/.next.prev-deploy" "$APP/.next"
-  sv up lumina >/dev/null 2>&1 || true
-fi
+restore_previous_build
+sv up lumina >/dev/null 2>&1 || true
 tail -n 40 "$HOME/logs/lumina/current" 2>/dev/null
 die "lumina não respondeu em $HEALTH_URL"

@@ -7,4 +7,7 @@ Object.assign(process.env, {
   APP_SECRET: "test-app-secret-only-for-tests",
   STORAGE_DIR: path.resolve(process.cwd(), "test-storage/videos"),
   CACHE_DIR: path.resolve(process.cwd(), "test-storage/cache"),
+  QUESTION_STORAGE_DIR: path.resolve(process.cwd(), "test-storage/questions"),
+  LUMINA_DISABLE_QUESTION_IMPORT_WORKER: "1",
+  LUMINA_QUESTION_OCR_DISABLED: "1",
 });

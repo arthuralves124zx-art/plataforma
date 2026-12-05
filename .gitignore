@@ -17,6 +17,7 @@ test-storage
 storage/videos
 storage/cache
 storage/telegram
+storage/questions
 coverage
 .DS_Store
 backups/

@@ -9,6 +9,7 @@ import { closeTelegramClient, downloadTelegramMedia, downloadTelegramVideo, list
 import { driveEnsureFolder, driveUpload } from "../storage/drive";
 import { contentTypeFor } from "../storage/local";
 import { isExampleTitle } from "../lesson-tree";
+import { lessonPositionFromTitle } from "../lesson-order";
 import { parsePdfCaption } from "../pdf-catalog";
 
 const TEMP_ROOT = path.resolve(process.cwd(), process.env.TELEGRAM_TEMP_DIR ?? "storage/telegram");
@@ -380,15 +381,21 @@ export async function processJob(jobId: string) {
           const folderId = await uploadFolderFor(job.topic.moduleId);
           const uploaded = await driveUpload(tempPath, video.fileName, video.mimeType ?? contentTypeFor(video.fileName), folderId);
 
-          const position = await prisma.lesson.aggregate({
+          const currentMax = await prisma.lesson.aggregate({
             where: { moduleId: job.topic.moduleId },
             _max: { position: true },
           });
+          // A ordem didática vem do "#N" do título; a ordem de importação é só
+          // um fallback para títulos sem numeração ou para exemplos.
+          const numberedPosition = isExampleTitle(video.title)
+            ? null
+            : lessonPositionFromTitle(video.title);
+          const nextPosition = numberedPosition ?? (currentMax._max.position ?? -1) + 1;
 
           const lessonData = {
             title: video.title,
             description: video.caption.slice(0, 1000),
-            position: (position._max.position ?? -1) + 1,
+            position: nextPosition,
             durationSec: video.duration,
             sizeBytes: BigInt(uploaded.size),
             mimeType: video.mimeType ?? contentTypeFor(video.fileName),

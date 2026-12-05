@@ -22,6 +22,7 @@ import {
 import { computeTranscriptHash } from "@/lib/ai/timestamps";
 import { env } from "@/lib/env";
 import { ApiError, handleApiError, json, parseBody } from "@/lib/http";
+import { logger } from "@/lib/logger";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -154,6 +155,12 @@ export async function POST(request: NextRequest) {
         generatedById: user.id,
         lastError: null,
       });
+      void import("@/lib/questions/generation/lesson-worker")
+        .then((module) => module.maybeEnqueueLessonQuestions(lessonId))
+        .catch((error) => logger.warn("Não foi possível enfileirar as questões da aula", {
+          lessonId,
+          error: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+        }));
       return json(
         { status: "completed", stale: false, material: serializeMaterial(saved) },
         200,

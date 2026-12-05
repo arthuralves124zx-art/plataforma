@@ -24,6 +24,8 @@ import { ApiRequestError, apiFetch, formatTime } from "@/lib/client/api";
 import { cn } from "@/lib/cn";
 import { Badge, Card, EmptyState, Input, ProgressBar, Select } from "@/components/ui";
 import { MathText } from "@/components/study-material/math-text";
+import { AiQuestionGenerator } from "./ai-question-generator";
+import { ModuleReviewBuilder } from "./module-review-builder";
 import type { ModuleCard, ModuleCardListResponse, StudyHubSearchHit, StudyHubSearchResponse } from "@/lib/study-hub/types";
 
 const EMPTY_SEARCH: StudyHubSearchResponse = { query: "", hits: [], total: 0, truncated: false };
@@ -80,7 +82,13 @@ function searchTypeLabel(type: StudyHubSearchHit["type"]) {
   return labels[type];
 }
 
-export function StudyHub({ initialData }: { initialData: ModuleCardListResponse }) {
+export function StudyHub({
+  initialData,
+  aiEnabled = true,
+}: {
+  initialData: ModuleCardListResponse;
+  aiEnabled?: boolean;
+}) {
   const [data, setData] = useState(initialData);
   const [query, setQuery] = useState("");
   const [subject, setSubject] = useState("");
@@ -174,6 +182,14 @@ export function StudyHub({ initialData }: { initialData: ModuleCardListResponse 
           </div>
         </div>
       </header>
+
+      <ModuleReviewBuilder
+        modules={initialData.modules}
+        subjects={initialData.subjects}
+        enabled={aiEnabled}
+      />
+
+      <AiQuestionGenerator />
 
       {recent.length > 0 && (
         <section>

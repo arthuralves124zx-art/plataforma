@@ -28,6 +28,7 @@ import {
   updateTranscript,
 } from "@/lib/ai/store";
 import { computeTranscriptHash, coverageEnd, coversDuration } from "@/lib/ai/timestamps";
+import { logger } from "@/lib/logger";
 import { env } from "@/lib/env";
 import { ApiError, handleApiError, json, parseBody } from "@/lib/http";
 
@@ -40,6 +41,19 @@ function shortError(message: string): string {
 
 function transcriptStatus(coverage: { start: number; end: number }[], durationSec: number | null): "completed" | "partial" {
   return coversDuration(coverage, durationSec) ? "completed" : "partial";
+}
+
+/** Enfileira a geração de questões sem bloquear a resposta da transcrição. */
+function scheduleLessonQuestions(lessonId: string, status: "completed" | "partial"): void {
+  if (status !== "completed") return;
+  void import("@/lib/questions/generation/lesson-worker")
+    .then((module) => module.maybeEnqueueLessonQuestions(lessonId))
+    .catch((error) =>
+      logger.warn("Não foi possível enfileirar as questões da aula", {
+        lessonId,
+        error: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+      }),
+    );
 }
 
 /**
@@ -223,6 +237,7 @@ export async function POST(request: NextRequest) {
           completedAt: status === "completed" ? new Date() : null,
         });
         await releaseCurrentLock();
+        scheduleLessonQuestions(input.lessonId, status);
 
         return json(
           { mode: "continued", status, stale: false, material: serializeMaterial(saved) },
@@ -266,6 +281,7 @@ export async function POST(request: NextRequest) {
         completedAt: status === "completed" ? new Date() : null,
       });
       await releaseCurrentLock();
+      scheduleLessonQuestions(input.lessonId, status);
 
       return json(
         { mode: "full", status, stale: false, material: serializeMaterial(saved) },

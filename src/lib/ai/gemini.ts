@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
+import {
+  normalizeAiPayload,
+  parseJsonFromText,
+  promptFingerprint,
+  type AiNormalizeKind,
+} from "./normalize-json";
 
 /**
  * Cliente mínimo do Google Gemini (generateContent) usando `fetch` nativo.
@@ -34,19 +40,19 @@ export type GenerateJsonOptions<T> = {
   timeoutMs?: number;
   maxOutputTokens?: number;
   temperature?: number;
+  /**
+   * JSON Schema compatível com o subconjunto OpenAPI do Gemini. Quando
+   * informado, a API é instruída a produzir exatamente essa estrutura.
+   */
+  jsonSchema?: Record<string, unknown>;
+  /**
+   * Normalização opcional aplicada antes do Zod. `none` mantém a validação
+   * estrita; usado só nas respostas com formato conhecido (questões/passo a passo).
+   */
+  normalize?: AiNormalizeKind;
   fetchImpl?: typeof fetch;
   label?: string;
 };
-
-function extractJson(text: string): string {
-  const trimmed = text.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (fenced) return fenced[1].trim();
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start >= 0 && end > start) return trimmed.slice(start, end + 1);
-  return trimmed;
-}
 
 function readTextParts(payload: Record<string, unknown>): string {
   const candidates = payload.candidates;
@@ -103,6 +109,7 @@ export async function generateGeminiJson<T>(options: GenerateJsonOptions<T>): Pr
         generationConfig: {
           temperature,
           responseMimeType: "application/json",
+          ...(options.jsonSchema ? { responseSchema: options.jsonSchema } : {}),
           maxOutputTokens,
         },
       }),
@@ -155,22 +162,36 @@ export async function generateGeminiJson<T>(options: GenerateJsonOptions<T>): Pr
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(extractJson(rawText));
+    parsed = parseJsonFromText(rawText);
   } catch {
     const finishReason = readFinishReason(data);
+    logger.warn("Gemini devolveu texto sem JSON válido", {
+      label: options.label,
+      model,
+      promptHash: promptFingerprint(prompt),
+      finishReason,
+      preview: rawText.slice(0, 240),
+    });
     if (finishReason === "MAX_TOKENS") {
       throw new GeminiError("A resposta do Gemini foi truncada pelo limite de tokens.", "invalid", 502);
     }
     throw new GeminiError("O Gemini não devolveu JSON válido.", "invalid", 502);
   }
 
-  const result = options.schema.safeParse(parsed);
+  const normalized = normalizeAiPayload(parsed, options.normalize);
+  const result = options.schema.safeParse(normalized);
   if (!result.success) {
     const issues = result.error.issues
       .slice(0, 5)
       .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
       .join(" | ");
-    logger.warn("Gemini devolveu JSON fora do formato", { label: options.label, issues });
+    logger.warn("Gemini devolveu JSON fora do formato", {
+      label: options.label,
+      provider: "gemini",
+      model,
+      promptHash: promptFingerprint(prompt),
+      issues,
+    });
     throw new GeminiError(`O Gemini devolveu um JSON fora do formato esperado (${issues}).`, "invalid", 502);
   }
 

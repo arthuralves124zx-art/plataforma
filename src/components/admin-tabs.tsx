@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 
 const tabs = [
   { href: "/admin", label: "Visão geral" },
+  { href: "/admin/questoes", label: "Questões" },
   { href: "/admin/conteudo", label: "Conteúdo" },
   { href: "/admin/integracoes", label: "Integrações" },
   { href: "/admin/monitor", label: "Monitor S9" },

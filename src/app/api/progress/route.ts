@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireUser, requireCsrf } from "@/lib/auth";
 import { ApiError, handleApiError, json, parseBody } from "@/lib/http";
+import { logger } from "@/lib/logger";
 import { progressSchema } from "@/lib/validation";
 
 export async function POST(request: NextRequest) {
@@ -49,6 +50,16 @@ export async function POST(request: NextRequest) {
         data: { userId: user.id, lessonId: input.lessonId, positionSec: input.positionSec },
       }),
     ]);
+
+    // A geração de questões é assíncrona: a conclusão da aula nunca espera a IA.
+    if (progress.completed) {
+      void import("@/lib/questions/generation/lesson-worker")
+        .then((module) => module.maybeEnqueueLessonQuestions(input.lessonId))
+        .catch((error) => logger.warn("Não foi possível enfileirar as questões da aula", {
+          lessonId: input.lessonId,
+          error: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+        }));
+    }
 
     return json({
       progress: {

@@ -40,11 +40,14 @@
     "katex": "^0.16.25",
     "lucide-react": "0.544.0",
     "next": "15.5.29",
+    "pdfjs-dist": "4.10.38",
+    "pngjs": "7.0.0",
     "qrcode": "^1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwind-merge": "3.3.1",
     "teleproto": "^1.234.0",
+    "tesseract.js": "5.1.1",
     "zod": "4.1.13"
   },
   "devDependencies": {
@@ -52,6 +55,7 @@
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "autoprefixer": "10.4.21",
+    "pdf-lib": "1.17.1",
     "postcss": "8.5.6",
     "prisma": "6.19.3",
     "tailwindcss": "3.4.19",

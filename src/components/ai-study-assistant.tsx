@@ -32,6 +32,7 @@ import {
 import { Badge, Button, Card } from "./ui";
 import { cn } from "@/lib/cn";
 import { MaterialPanel } from "./study-material/material-panel";
+import { LessonQuestionStatus } from "./lesson-question-status";
 import type {
   MaterialResponse,
   StudyMaterialView,
@@ -952,6 +953,8 @@ export function AiStudyAssistant({
       </div>
 
       <div className="space-y-4 p-4">
+        <LessonQuestionStatus lessonId={lessonId} />
+
         {supportIssue && (
           <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
