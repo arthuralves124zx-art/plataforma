@@ -47,13 +47,20 @@ stop_lumina() {
     curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1 || return 0
     sleep 1
   done
-  local pid
-  pid=$(sv status lumina 2>/dev/null | sed -n 's/^run: lumina: (pid \([0-9]*\)).*/\1/p')
-  if [ -n "$pid" ]; then
-    log "sv down não encerrou (proot ignora TERM); encerrando pid $pid"
-    kill -9 "$pid" 2>/dev/null || true
-  fi
-  for _ in $(seq 1 10); do
+
+  # O proot não repassa o TERM do runit ao Next. Encerra o Next pelo nome;
+  # o padrão `[n]ext-server` não casa com esta própria linha de comando.
+  log "sv down não encerrou; enviando TERM ao next-server"
+  pkill -TERM -f '[n]ext-server' 2>/dev/null || true
+  for _ in $(seq 1 6); do
+    curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1 || return 0
+    sleep 1
+  done
+
+  log "next-server não saiu; encerrando à força"
+  pkill -KILL -f '[n]ext-server' 2>/dev/null || true
+  pkill -KILL -f '[b]ash /root/_run_app.sh' 2>/dev/null || true
+  for _ in $(seq 1 8); do
     curl -fsS -m 2 "$HEALTH_URL" >/dev/null 2>&1 || return 0
     sleep 1
   done
