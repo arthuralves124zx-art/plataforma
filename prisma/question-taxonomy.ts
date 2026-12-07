@@ -148,6 +148,38 @@ export const questionBankSubjects: readonly SubjectSeed[] = [
       { name: "Gêneros e temas", children: ["Redação escolar", "Artigo de opinião", "Carta argumentativa", "Temas sociais e contemporâneos"] },
     ],
   },
+  {
+    name: "Cálculo",
+    slug: "calculo",
+    icon: "FunctionSquare",
+    accent: "#818cf8",
+    topics: [
+      {
+        name: "Limites e continuidade",
+        children: ["Noção intuitiva de limite", "Propriedades operatórias dos limites", "Limites laterais e existência", "Limites infinitos e no infinito", "Continuidade de funções"],
+      },
+      {
+        name: "Derivadas",
+        children: ["Definição e interpretação geométrica", "Regras de derivação", "Regra da cadeia", "Derivadas de funções trigonométricas, exponenciais e logarítmicas", "Derivação implícita"],
+      },
+      {
+        name: "Aplicações de derivadas",
+        children: ["Taxas de variação e taxas relacionadas", "Máximos e mínimos", "Concavidade e pontos de inflexão", "Otimização", "Regra de L'Hôpital"],
+      },
+      {
+        name: "Integrais",
+        children: ["Primitivas e integral indefinida", "Integral definida e somas de Riemann", "Teorema fundamental do cálculo", "Técnicas de integração", "Integração por substituição e por partes"],
+      },
+      {
+        name: "Aplicações de integrais",
+        children: ["Área entre curvas", "Volume de sólidos de revolução", "Comprimento de arco", "Trabalho e valor médio"],
+      },
+      {
+        name: "Sequências e séries",
+        children: ["Sequências numéricas e convergência", "Séries numéricas", "Critérios de convergência", "Séries de potências e Taylor"],
+      },
+    ],
+  },
 ];
 
 /** Cria o que falta e nunca renomeia matérias ou tópicos já personalizados. */

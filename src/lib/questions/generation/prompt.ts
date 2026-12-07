@@ -29,8 +29,11 @@ export type QuestionPromptInput = {
  * Prompt único para os dois provedores. Pede uma chamada só (sem reparo
  * automático) e inclui a rubrica de dificuldade usada pela Luminn.
  */
+const EXACT_SUBJECTS = new Set(["matematica", "fisica", "calculo"]);
+
 export function buildQuestionPrompt(input: QuestionPromptInput): string {
-  const isExact = input.subjectSlug === "matematica" || input.subjectSlug === "fisica";
+  const isExact = EXACT_SUBJECTS.has(input.subjectSlug);
+  const isCalculus = input.subjectSlug === "calculo";
   const topicLine = input.topicName
     ? `Assunto obrigatório: ${input.topicName}.`
     : `Assunto: escolha assuntos relacionados a ${input.subjectName} dentro da lista fornecida.`;
@@ -66,11 +69,22 @@ export function buildQuestionPrompt(input: QuestionPromptInput): string {
     .concat(
       isExact
         ? [
-            "MATEMÁTICA/FÍSICA",
+            "MATEMÁTICA/FÍSICA/CÁLCULO",
             "- Use LaTeX para fórmulas: `$...$` para inline e `$$...$$` para bloco.",
             "- Garanta que os cálculos estejam corretos e que as unidades façam sentido.",
             "- Antes de responder, recalcule e confirme que a alternativa indicada em `correctOption` corresponde ao resultado.",
             "- Se não conseguir garantir a coerência dos cálculos, elabore outro enunciado em vez de entregar uma questão duvidosa.",
+            "",
+          ]
+        : [],
+    )
+    .concat(
+      isCalculus
+        ? [
+            "CÁLCULO — PROFUNDIDADE",
+            "- Exija raciocínio explícito: hipóteses, domínio, continuidade, limites, derivadas e integrais quando pertinentes.",
+            "- Não proponha aplicação cega de fórmula; peça interpretação, justificativa ou escolha de método.",
+            "- Prefira questões que exijam mais de uma etapa e justificativa matemática, não apenas substituição de valores.",
             "",
           ]
         : [],

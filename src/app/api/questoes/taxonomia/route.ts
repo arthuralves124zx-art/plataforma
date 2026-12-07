@@ -9,8 +9,8 @@ export async function GET(request: NextRequest) {
     const [institutions, subjects] = await Promise.all([
       prisma.institution.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true, slug: true } }),
       prisma.subject.findMany({
-        // Só matérias com aulas entram no banco de questões.
-        where: { modules: { some: { lessons: { some: {} } } } },
+        // Matérias configuradas no banco de questões (taxonomia cadastrada).
+        where: { questionTopics: { some: {} } },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
         select: {
           id: true,

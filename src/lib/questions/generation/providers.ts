@@ -3,13 +3,13 @@ import type { ProviderResolution, QuestionProvider } from "./types";
 
 /**
  * Roteamento primário:
- * - Matemática e Física -> Nemotron via OpenRouter (modelo free por padrão).
- * - Demais matérias      -> Gemini (Flash por padrão).
+ * - Matemática, Física e Cálculo -> Nemotron via OpenRouter (modelo free por padrão).
+ * - Demais matérias              -> Gemini (Flash por padrão).
  *
  * Fallback: Groq (GPT-OSS) entra automaticamente quando o provedor primário
  * responde 429 (limite de requisição).
  */
-const OPENROUTER_SUBJECTS = new Set(["matematica", "fisica"]);
+const OPENROUTER_SUBJECTS = new Set(["matematica", "fisica", "calculo"]);
 
 export const FALLBACK_PROVIDER: QuestionProvider = "groq";
 

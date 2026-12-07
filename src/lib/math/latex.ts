@@ -265,3 +265,22 @@ export function splitMathText(text: string): MathSegment[] {
 export function hasMath(text: string): boolean {
   return splitMathText(text).some((part) => part.type === "math");
 }
+
+/**
+ * Garante delimitadores em valores que são apenas LaTeX. A IA às vezes devolve
+ * alternativas como `\frac{1}{3}` sem `$...$`, que apareciam como texto cru.
+ *
+ * Removemos os comandos LaTeX e procuramos palavras naturais (3+ letras
+ * seguidas). Variáveis soltas (`x`, `dx`) e números não contam como prosa, então
+ * `\frac{d}{dx} f(x)` recebe delimitadores, enquanto uma frase com "taxa" ou
+ * "total" não é envolvida inteira.
+ */
+export function ensureMathDelimiters(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  if (hasMath(trimmed)) return value;
+  if (!isLatex(trimmed)) return value;
+  const prose = trimmed.replace(/\\[a-zA-Z]+/g, " ").match(/[A-Za-zÀ-ÖØ-öø-ÿ]{3,}/g) ?? [];
+  if (prose.length > 0) return value;
+  return `$${trimmed}$`;
+}

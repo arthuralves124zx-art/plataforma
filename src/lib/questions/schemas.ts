@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ensureMathDelimiters } from "@/lib/math/latex";
 import type { QuestionAlternative } from "./types";
 
 export const alternativeSchema = z.object({
@@ -38,7 +39,10 @@ export function parseAlternatives(value: string): QuestionAlternative[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((item) => item && typeof item.key === "string" && typeof item.text === "string")
-      .map((item) => ({ key: String(item.key).toUpperCase(), text: String(item.text) }));
+      .map((item) => ({
+        key: String(item.key).toUpperCase(),
+        text: ensureMathDelimiters(String(item.text)),
+      }));
   } catch {
     return [];
   }

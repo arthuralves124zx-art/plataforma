@@ -115,9 +115,10 @@ beforeAll(async () => {
 });
 
 describe("Roteamento de provedores", () => {
-  it("usa DeepSeek/OpenRouter para Matemática e Física", () => {
+  it("usa DeepSeek/OpenRouter para Matemática, Física e Cálculo", () => {
     expect(providerForSubject("matematica")).toBe("openrouter");
     expect(providerForSubject("fisica")).toBe("openrouter");
+    expect(providerForSubject("calculo")).toBe("openrouter");
   });
 
   it("usa Gemini para as demais matérias", () => {
@@ -156,6 +157,24 @@ describe("Prompt e validação de entrada", () => {
     expect(prompt).toContain("4 ou mais passos");
     expect(prompt).not.toContain('"reasoning"');
     expect(prompt).toContain("sob demanda");
+  });
+
+  it("inclui LaTeX e validação de cálculos para Cálculo", () => {
+    const prompt = buildQuestionPrompt({
+      subjectName: "Cálculo",
+      subjectSlug: "calculo",
+      topicName: "Derivadas",
+      topicNames: ["Limites e continuidade", "Derivadas", "Integrais"],
+      difficulty: "dificil",
+      count: 2,
+      provider: "openrouter",
+    });
+
+    expect(prompt).toContain("Assunto obrigatório: Derivadas");
+    expect(prompt).toContain("$...$");
+    expect(prompt).toContain("recalcule");
+    expect(prompt).toContain("CÁLCULO");
+    expect(prompt).toContain("PROFUNDIDADE");
   });
 
   it("não adiciona bloco de LaTeX para matérias de humanas", () => {

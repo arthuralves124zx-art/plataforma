@@ -9,6 +9,7 @@ const catalog = [
     description: "Das leis clássicas ao mundo quântico: uma jornada pela compreensão da natureza.",
     icon: "Atom",
     accent: "#8b70ff",
+    sortOrder: 0,
     modules: [
       ["Física Quântica", "Dualidade onda-partícula, estados e medição."],
       ["Mecânica Clássica", "Cinemática, dinâmica, energia e momento."],
@@ -23,6 +24,7 @@ const catalog = [
     description: "Ferramentas para pensar com precisão: da álgebra ao cálculo.",
     icon: "Sigma",
     accent: "#22d3ee",
+    sortOrder: 1,
     modules: [
       ["Polinômios", "Operações, fatoração, raízes e grafos."],
       ["Álgebra", "Equações, inequações, funções e estruturas."],
@@ -31,10 +33,25 @@ const catalog = [
       ["Cálculo", "Limites, derivadas e integrais."],
     ],
   },
+  {
+    name: "Cálculo",
+    slug: "calculo",
+    description: "Limites, derivadas, integrais e aplicações para modelar variação e acumulação.",
+    icon: "FunctionSquare",
+    accent: "#818cf8",
+    sortOrder: 7,
+    modules: [
+      ["Limites e Continuidade", "Noção de limite, propriedades e continuidade de funções."],
+      ["Derivadas", "Definição, regras de derivação e interpretação geométrica."],
+      ["Aplicações de Derivadas", "Otimização, taxas relacionadas e análise de funções."],
+      ["Integrais", "Primitivas, integral definida e técnicas de integração."],
+      ["Aplicações de Integrais", "Áreas, volumes e problemas de acumulação."],
+    ],
+  },
 ] as const;
 
 async function main() {
-  for (const [subjectIndex, subject] of catalog.entries()) {
+  for (const subject of catalog) {
     const record = await prisma.subject.upsert({
       where: { slug: subject.slug },
       create: {
@@ -43,14 +60,14 @@ async function main() {
         description: subject.description,
         icon: subject.icon,
         accent: subject.accent,
-        sortOrder: subjectIndex,
+        sortOrder: subject.sortOrder,
       },
       update: {
         name: subject.name,
         description: subject.description,
         icon: subject.icon,
         accent: subject.accent,
-        sortOrder: subjectIndex,
+        sortOrder: subject.sortOrder,
       },
     });
     for (const [moduleIndex, [name, description]] of subject.modules.entries()) {
@@ -62,7 +79,7 @@ async function main() {
       });
     }
   }
-  console.log("Catálogo inicial criado/verificado: 2 matérias, 10 módulos.");
+  console.log(`Catálogo inicial criado/verificado: ${catalog.length} matérias, ${catalog.reduce((n, s) => n + s.modules.length, 0)} módulos.`);
   await seedQuestionBankTaxonomy();
 }
 
