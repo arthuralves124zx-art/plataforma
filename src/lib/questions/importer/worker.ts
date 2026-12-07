@@ -214,6 +214,7 @@ async function processQuestionImport(jobId: string) {
           correctOption: question.correctOption ?? null,
           resolution: question.resolution ?? null,
           difficulty: "medio",
+          origin: "import",
           originalNumber: question.number,
           sourceHash,
           status: "review",

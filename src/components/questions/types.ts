@@ -43,6 +43,7 @@ export type StudentQuestion = {
   year: number | null;
   originalNumber: number | null;
   difficulty: string;
+  origin: string;
   subject: { id: string; name: string; slug: string; accent: string } | null;
   topic: { id: string; name: string; parentId: string | null } | null;
   institution: { id: string; name: string } | null;
@@ -64,6 +65,7 @@ export type QuestionDetail = {
   statement: string;
   alternatives: Array<{ key: string; text: string }>;
   difficulty: string;
+  origin: string;
   year: number | null;
   originalNumber: number | null;
   subject: { id: string; name: string; accent: string } | null;

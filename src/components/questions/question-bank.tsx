@@ -30,6 +30,8 @@ type Filters = {
   subtopicId: string;
   year: string;
   difficulty: string;
+  sort: string;
+  origem: string;
   resolved: string;
   result: string;
 };
@@ -42,13 +44,15 @@ const emptyFilters: Filters = {
   subtopicId: "",
   year: "",
   difficulty: "",
+  sort: "",
+  origem: "",
   resolved: "",
   result: "",
 };
 
 const difficultyLabels: Record<string, string> = { facil: "Fácil", medio: "Médio", dificil: "Difícil" };
 
-function initialFilters(): Filters {
+function filtersFromUrl(): Filters {
   if (typeof window === "undefined") return emptyFilters;
   const params = new URLSearchParams(window.location.search);
   return {
@@ -60,17 +64,58 @@ function initialFilters(): Filters {
     subtopicId: params.get("subtopicId") ?? "",
     year: params.get("year") ?? "",
     difficulty: params.get("difficulty") ?? "",
+    sort: params.get("sort") ?? "",
+    origem: params.get("origem") ?? "",
   };
+}
+
+function pageFromUrl(): number {
+  if (typeof window === "undefined") return 1;
+  const raw = Number(new URLSearchParams(window.location.search).get("page"));
+  return Number.isFinite(raw) && raw >= 1 ? Math.trunc(raw) : 1;
+}
+
+/** Mesmos parâmetros usados pela listagem e pela navegação "próxima questão". */
+function buildListParams(filters: Filters, mode: Mode, page: number): URLSearchParams {
+  const params = new URLSearchParams({ page: String(page), pageSize: "12" });
+  if (filters.q) params.set("q", filters.q);
+  if (filters.institutionId) params.set("institutionId", filters.institutionId);
+  if (filters.subjectId) params.set("subjectId", filters.subjectId);
+  if (filters.subtopicId) params.set("topicId", filters.subtopicId);
+  else if (filters.topicId) params.set("topicId", filters.topicId);
+  if (filters.year) params.set("year", filters.year);
+  if (filters.difficulty) params.set("difficulty", filters.difficulty);
+  if (filters.sort) params.set("sort", filters.sort);
+  if (filters.origem) params.set("origem", filters.origem);
+  if (mode === "favorites") params.set("favoritas", "1");
+  if (mode === "wrong") {
+    params.set("resolvidas", "sim");
+    params.set("resultado", "erros");
+  } else {
+    if (filters.resolved) params.set("resolvidas", filters.resolved);
+    if (filters.result) params.set("resultado", filters.result);
+  }
+  return params;
 }
 
 export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
   const [taxonomy, setTaxonomy] = useState<TaxonomyResponse | null>(null);
-  const [filters, setFilters] = useState<Filters>(initialFilters);
-  const [search, setSearch] = useState(() => initialFilters().q);
+  const [filters, setFilters] = useState<Filters>(emptyFilters);
+  const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<QuestionListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [urlReady, setUrlReady] = useState(false);
+
+  // Lê os filtros da URL somente após montar, evitando divergência de hidratação.
+  useEffect(() => {
+    const fromUrl = filtersFromUrl();
+    setFilters(fromUrl);
+    setSearch(fromUrl.q);
+    setPage(pageFromUrl());
+    setUrlReady(true);
+  }, []);
 
   useEffect(() => {
     apiFetch<TaxonomyResponse>("/api/questoes/taxonomia")
@@ -98,22 +143,7 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const params = new URLSearchParams({ page: String(page), pageSize: "12" });
-    if (filters.q) params.set("q", filters.q);
-    if (filters.institutionId) params.set("institutionId", filters.institutionId);
-    if (filters.subjectId) params.set("subjectId", filters.subjectId);
-    if (filters.subtopicId) params.set("topicId", filters.subtopicId);
-    else if (filters.topicId) params.set("topicId", filters.topicId);
-    if (filters.year) params.set("year", filters.year);
-    if (filters.difficulty) params.set("difficulty", filters.difficulty);
-    if (mode === "favorites") params.set("favoritas", "1");
-    if (mode === "wrong") {
-      params.set("resolvidas", "sim");
-      params.set("resultado", "erros");
-    } else {
-      if (filters.resolved) params.set("resolvidas", filters.resolved);
-      if (filters.result) params.set("resultado", filters.result);
-    }
+    const params = buildListParams(filters, mode, page);
 
     try {
       setData(await apiFetch<QuestionListResponse>(`/api/questoes?${params.toString()}`));
@@ -125,8 +155,8 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
   }, [filters, mode, page]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (urlReady) void load();
+  }, [load, urlReady]);
 
   const update = (patch: Partial<Filters>) => {
     setFilters((current) => ({ ...current, ...patch }));
@@ -178,6 +208,13 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const hasFilters = Object.values(filters).some(Boolean);
+  const listPath =
+    mode === "favorites" ? "/banco-questoes/favoritas" : mode === "wrong" ? "/banco-questoes/caderno-erros" : "/banco-questoes";
+  const listQuery = useMemo(() => {
+    const params = buildListParams(filters, mode, page);
+    params.set("voltar", listPath);
+    return params.toString();
+  }, [filters, mode, page, listPath]);
 
   const titles: Record<Mode, { title: string; description: string }> = {
     all: {
@@ -298,6 +335,26 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
               <option value="dificil">Difícil</option>
             </Select>
 
+            <Select
+              value={filters.sort}
+              onChange={(event) => update({ sort: event.target.value })}
+              aria-label="Ordenação"
+            >
+              <option value="">Ordenação padrão</option>
+              <option value="dificuldade_asc">Dificuldade: fácil → difícil</option>
+              <option value="dificuldade_desc">Dificuldade: difícil → fácil</option>
+            </Select>
+
+            <Select
+              value={filters.origem}
+              onChange={(event) => update({ origem: event.target.value })}
+              aria-label="Origem da questão"
+            >
+              <option value="">Todas as origens</option>
+              <option value="plataforma">Da plataforma</option>
+              <option value="externa">Externas (importadas)</option>
+            </Select>
+
             {mode === "all" && (
               <>
                 <Select
@@ -381,7 +438,7 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
                 {question.favorited ? <BookmarkCheck className="h-4 w-4 text-brand-300" /> : <Bookmark className="h-4 w-4" />}
               </button>
 
-              <Link href={`/banco-questoes/${question.id}`} className="mt-3 block">
+              <Link href={`/banco-questoes/${question.id}?${listQuery}`} className="mt-3 block">
                 <div className="line-clamp-4 text-sm leading-relaxed text-ink">
                   <MathText text={question.statement} />
                 </div>

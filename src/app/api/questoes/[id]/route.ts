@@ -34,6 +34,7 @@ export async function GET(request: NextRequest, { params }: Ctx) {
         statement: question.statement,
         alternatives,
         difficulty: question.difficulty,
+        origin: question.origin,
         year: question.year,
         originalNumber: question.originalNumber,
         subject: question.subject,

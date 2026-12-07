@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
   Bot,
   CheckCircle2,
+  ChevronRight,
   CircleX,
   Loader2,
   RotateCcw,
@@ -27,6 +29,12 @@ type AnswerResult = {
 };
 
 const difficultyLabels: Record<string, string> = { facil: "Fácil", medio: "Médio", dificil: "Difícil" };
+
+type NextQuestion = { nextId: string | null; position: number | null; total: number };
+
+function originLabel(origin: string): string {
+  return ["lesson", "module", "manual"].includes(origin) ? "Da plataforma" : "Externa";
+}
 
 function assetKindLabel(kind: string): string {
   const labels: Record<string, string> = {
@@ -74,6 +82,7 @@ function AssetView({ asset }: { asset: QuestionAsset }) {
 }
 
 export function QuestionSolve({ id }: { id: string }) {
+  const router = useRouter();
   const [question, setQuestion] = useState<QuestionDetail | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [result, setResult] = useState<AnswerResult | null>(null);
@@ -84,10 +93,18 @@ export function QuestionSolve({ id }: { id: string }) {
   const [explaining, setExplaining] = useState<"normal" | "simplificada" | null>(null);
   const [explanation, setExplanation] = useState<string | null>(null);
   const [explanationError, setExplanationError] = useState<string | null>(null);
+  const [listContext, setListContext] = useState({ search: "", backHref: "/banco-questoes" });
+  const [nextQuestion, setNextQuestion] = useState<NextQuestion | null>(null);
+  const [nextLoading, setNextLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setQuestion(null);
+    setResult(null);
+    setSelected(null);
+    setExplanation(null);
+    setExplanationError(null);
     try {
       const response = await apiFetch<{ question: QuestionDetail }>(`/api/questoes/${id}`);
       setQuestion(response.question);
@@ -113,6 +130,41 @@ export function QuestionSolve({ id }: { id: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Herda os filtros/ordenação do Banco de Questões para "voltar" e "próxima".
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const voltar = params.get("voltar");
+    const backPath = voltar && /^\/banco-questoes(?:\/|$)/.test(voltar) ? voltar : "/banco-questoes";
+    const backParams = new URLSearchParams(params);
+    backParams.delete("voltar");
+    const backSearch = backParams.toString();
+    setListContext({
+      search: window.location.search,
+      backHref: backSearch ? `${backPath}?${backSearch}` : backPath,
+    });
+  }, [id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setNextLoading(true);
+    setNextQuestion(null);
+    const search = window.location.search;
+    const suffix = search ? `&${search.slice(1)}` : "";
+    apiFetch<NextQuestion>(`/api/questoes/proxima?id=${encodeURIComponent(id)}${suffix}`)
+      .then((response) => {
+        if (!cancelled) setNextQuestion(response);
+      })
+      .catch(() => {
+        if (!cancelled) setNextQuestion(null);
+      })
+      .finally(() => {
+        if (!cancelled) setNextLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   const toggleFavorite = async () => {
     setFavorited((current) => !current);
@@ -192,7 +244,7 @@ export function QuestionSolve({ id }: { id: string }) {
   if (error && !question) {
     return (
       <div className="space-y-4">
-        <Link href="/banco-questoes" className="inline-flex items-center gap-2 text-sm text-ink-muted transition hover:text-ink">
+        <Link href={listContext.backHref} className="inline-flex items-center gap-2 text-sm text-ink-muted transition hover:text-ink">
           <ArrowLeft className="h-4 w-4" /> Voltar ao banco
         </Link>
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>
@@ -205,7 +257,7 @@ export function QuestionSolve({ id }: { id: string }) {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/banco-questoes" className="inline-flex items-center gap-2 text-sm text-ink-muted transition hover:text-ink">
+        <Link href={listContext.backHref} className="inline-flex items-center gap-2 text-sm text-ink-muted transition hover:text-ink">
           <ArrowLeft className="h-4 w-4" /> Voltar ao banco
         </Link>
         <div className="flex items-center gap-2">
@@ -296,6 +348,22 @@ export function QuestionSolve({ id }: { id: string }) {
                   <RotateCcw className="h-4 w-4" /> Refazer questão
                 </Button>
               )}
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  if (nextQuestion?.nextId) router.push(`/banco-questoes/${nextQuestion.nextId}${listContext.search}`);
+                }}
+                disabled={nextLoading || !nextQuestion?.nextId}
+                title={nextQuestion && !nextQuestion.nextId ? "Você chegou à última questão desta lista." : undefined}
+              >
+                {nextLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ChevronRight className="h-4 w-4" />}
+                {nextQuestion && !nextQuestion.nextId ? "Última questão" : "Próxima questão"}
+              </Button>
+              {nextQuestion?.position != null && nextQuestion.total > 0 && (
+                <span className="text-xs text-ink-faint">
+                  Questão {nextQuestion.position} de {nextQuestion.total}
+                </span>
+              )}
               {question.answered && question.progress && (
                 <span className="text-xs text-ink-faint">{question.progress.attemptCount} tentativa(s) registrada(s)</span>
               )}
@@ -383,6 +451,10 @@ export function QuestionSolve({ id }: { id: string }) {
               <div className="flex justify-between gap-3">
                 <dt className="text-ink-faint">Questão original</dt>
                 <dd className="text-right font-medium text-ink">{question.originalNumber ?? "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink-faint">Origem</dt>
+                <dd className="text-right font-medium text-ink">{originLabel(question.origin)}</dd>
               </div>
             </dl>
           </Card>
