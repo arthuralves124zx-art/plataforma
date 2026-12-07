@@ -44,6 +44,32 @@ proot-distro login ubuntu -- bash -lc \
   'export PATH=/root/node22/bin:$PATH; export NODE_OPTIONS=--max-old-space-size=1024; cd /root/lumina; npm run build'
 ```
 
+## Sincronizar conteúdo de uma matéria (Drive)
+
+O vídeo nunca é copiado para o aparelho: fica no Google Drive e o servidor
+streama por Range. O que precisa existir no banco de produção são as aulas e
+PDFs com `driveFileId`.
+
+1. Confirme que o Drive está conectado no painel (`/admin/integracoes`). Token
+   expirado responde `invalid_grant` e derruba **todos** os vídeos, não só os
+   novos.
+2. Exporte o conteúdo do banco local (read-only):
+
+```powershell
+npx tsx --env-file=.env --env-file=.env.local scripts/export-subject-content.ts calculo.json
+```
+
+3. Envie o JSON e aplique no servidor dentro do proot, com heap limitado:
+
+```bash
+proot-distro login ubuntu -- bash -lc \
+  'cd /root/lumina && set -a && . ./.env.production && set +a && export PATH=/root/node22/bin:$PATH && NODE_OPTIONS=--max-old-space-size=512 ./node_modules/.bin/tsx scripts/apply-subject-content.ts calculo.json'
+```
+
+O script é idempotente: casa matéria por `slug`, módulo por `(subjectId, slug)`,
+aula/PDF por `(moduleId, telegramMessageId)` e religa aulas de exemplo à
+aula-mãe. Nunca apaga registros e não toca em usuários, progresso ou questões.
+
 ## Serviços (runit no Termux)
 
 ```bash
