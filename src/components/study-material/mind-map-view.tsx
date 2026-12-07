@@ -1,121 +1,36 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  Expand,
-  GitBranch,
-  Maximize2,
-  Minus,
-  Plus,
-  Shrink,
-  Sparkles,
-} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ChevronRight, GitBranch } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { MindMapNode, StudyMindMap } from "@/lib/ai/material-schema";
+import { indexMindMap, mindMapPath, relatedMindMapNodes } from "@/lib/ai/mind-map-nav";
 import { MathText } from "./math-text";
 import { SeekButton } from "./seek-button";
 import { FavoriteStar, SourceBadge } from "./study-actions";
 
-const NODE_W = 176;
-const NODE_H = 56;
-const GAP_X = 76;
-const GAP_Y = 14;
-const PAD = 24;
-
-type Positioned = {
-  node: MindMapNode;
-  depth: number;
-  x: number;
-  y: number;
-  centerY: number;
+const KIND_LABEL: Record<MindMapNode["kind"], string> = {
+  root: "Aula",
+  topic: "Assunto",
+  concept: "Conceito",
+  formula: "Fórmula",
+  detail: "Detalhe",
 };
 
-type Layout = {
-  nodes: Positioned[];
-  edges: { from: Positioned; to: Positioned }[];
-  width: number;
-  height: number;
+const KIND_DOT: Record<MindMapNode["kind"], string> = {
+  root: "bg-brand-300",
+  topic: "bg-brand-400",
+  concept: "bg-aqua-400",
+  formula: "bg-amber-400",
+  detail: "bg-ink-faint",
 };
 
-function nodeColor(kind: MindMapNode["kind"], depth: number) {
-  if (kind === "root") return "border-brand-400/60 bg-brand-gradient text-white shadow-[0_12px_36px_-20px_rgba(139,112,255,.9)]";
-  if (kind === "concept") return "border-aqua-400/35 bg-aqua-500/10 text-aqua-100";
-  if (kind === "formula") return "border-amber-500/35 bg-amber-500/10 text-amber-100";
-  if (kind === "detail") return "border-surface-border bg-surface/85 text-ink-muted";
-  return depth === 1
-    ? "border-brand-500/40 bg-brand-500/10 text-brand-100"
-    : "border-surface-border bg-surface/85 text-ink";
+function displayLabel(label: string) {
+  return label.replace(/\s*\|\s*#\s*\d+\s*$/, "").trim() || label;
 }
 
-function collectCollapsible(node: MindMapNode, depth = 0, ids: string[] = []): string[] {
-  if (depth >= 2 && node.children.length) ids.push(node.id);
-  for (const child of node.children) collectCollapsible(child, depth + 1, ids);
-  return ids;
-}
-
-function collectAll(node: MindMapNode, ids: string[] = []): string[] {
-  if (node.children.length) ids.push(node.id);
-  for (const child of node.children) collectAll(child, ids);
-  return ids;
-}
-
-function computeLayout(root: MindMapNode, collapsed: Set<string>): Layout {
-  const nodes: Positioned[] = [];
-  const positions = new Map<string, Positioned>();
-
-  const visibleChildren = (node: MindMapNode) => (collapsed.has(node.id) ? [] : node.children);
-
-  const measure = (node: MindMapNode): number => {
-    const children = visibleChildren(node);
-    if (!children.length) return NODE_H;
-    return children.reduce((total, child) => total + measure(child), 0) + GAP_Y * (children.length - 1);
-  };
-
-  const place = (node: MindMapNode, depth: number, top: number) => {
-    const children = visibleChildren(node);
-    const height = measure(node);
-    const centerY = top + height / 2;
-    const positioned: Positioned = {
-      node,
-      depth,
-      x: PAD + depth * (NODE_W + GAP_X),
-      y: centerY - NODE_H / 2,
-      centerY,
-    };
-    nodes.push(positioned);
-    positions.set(node.id, positioned);
-
-    let cursor = top;
-    for (const child of children) {
-      place(child, depth + 1, cursor);
-      cursor += measure(child) + GAP_Y;
-    }
-  };
-
-  place(root, 0, PAD);
-
-  const edges: Layout["edges"] = [];
-  for (const positioned of nodes) {
-    for (const child of visibleChildren(positioned.node)) {
-      const childPosition = positions.get(child.id);
-      if (childPosition) edges.push({ from: positioned, to: childPosition });
-    }
-  }
-
-  const maxX = Math.max(...nodes.map((node) => node.x + NODE_W), NODE_W);
-  const maxY = Math.max(...nodes.map((node) => node.y + NODE_H), NODE_H);
-  return { nodes, edges, width: maxX + PAD, height: maxY + PAD };
-}
-
-function curve(from: Positioned, to: Positioned): string {
-  const x1 = from.x + NODE_W;
-  const y1 = from.centerY;
-  const x2 = to.x;
-  const y2 = to.centerY;
-  const mid = Math.max(28, (x2 - x1) / 2);
-  return `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`;
+function branchCount(count: number) {
+  return `${count} ${count === 1 ? "ramo" : "ramos"}`;
 }
 
 export function MindMapView({
@@ -135,309 +50,184 @@ export function MindMapView({
   isFavorite?: (kind: string, id: string) => boolean;
   onToggleFavorite?: (item: { kind: string; id: string; label: string; lessonId?: string; startSec?: number }) => void;
 }) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(collectCollapsible(mindMap.root)));
-  const [selectedId, setSelectedId] = useState<string | null>(mindMap.root.id);
-  const [zoom, setZoom] = useState(1);
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const index = useMemo(() => indexMindMap(mindMap.root), [mindMap.root]);
+  const [focusId, setFocusId] = useState(mindMap.root.id);
 
   useEffect(() => {
-    setCollapsed(new Set(collectCollapsible(mindMap.root)));
-    setSelectedId(mindMap.root.id);
-    setZoom(1);
+    setFocusId(mindMap.root.id);
   }, [mindMap.root]);
 
-  const layout = useMemo(() => computeLayout(mindMap.root, collapsed), [mindMap.root, collapsed]);
-  const nodeById = useMemo(() => new Map(layout.nodes.map((node) => [node.node.id, node])), [layout.nodes]);
-  const selected = selectedId ? nodeById.get(selectedId)?.node ?? null : null;
-
-  const crossLinks = useMemo(
-    () =>
-      mindMap.crossLinks
-        .map((link) => {
-          const from = nodeById.get(link.from);
-          const to = nodeById.get(link.to);
-          return from && to ? { ...link, from, to } : null;
-        })
-        .filter((link): link is NonNullable<typeof link> => Boolean(link)),
-    [mindMap.crossLinks, nodeById],
+  const focus = index.nodeById.get(focusId) ?? mindMap.root;
+  const path = useMemo(() => mindMapPath(index, focus.id), [index, focus.id]);
+  const parent = path.length > 1 ? path[path.length - 2] : null;
+  const related = useMemo(
+    () => relatedMindMapNodes(mindMap, index, focus.id),
+    [mindMap, index, focus.id],
   );
 
-  const toggle = (node: MindMapNode) => {
-    if (!node.children.length) return;
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(node.id)) next.delete(node.id);
-      else next.add(node.id);
-      return next;
-    });
-  };
-
   const selectedSeek =
-    selected?.source && onSeekNode
-      ? (seconds: number) => onSeekNode(selected.source!.lessonId, seconds)
+    focus.source && onSeekNode
+      ? (seconds: number) => onSeekNode(focus.source!.lessonId, seconds)
       : onSeek;
-  const selectedKind = selected?.ref?.type === "concept" ? "concept" : selected?.ref?.type === "formula" ? "formula" : "topic";
+  const selectedKind =
+    focus.ref?.type === "concept" ? "concept" : focus.ref?.type === "formula" ? "formula" : "topic";
+
+  const nodeLabel = (node: MindMapNode) => displayLabel(node.kind === "root" ? lessonTitle : node.label);
 
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="flex items-center gap-2 font-display text-base font-bold text-ink">
+          <h3 className="flex items-center gap-2 font-display text-base font-semibold text-ink">
             <GitBranch className="h-4 w-4 text-brand-300" /> Mapa mental
           </h3>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-muted">
-            Estrutura visual da aula. Expanda os ramos, arraste para navegar e clique em um nó para ver a explicação e ir ao vídeo.
+            Navegue por níveis: cada nível mostra um ramo e seus filhos. Clique para descer e use o caminho acima para voltar.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        {parent && (
           <button
             type="button"
-            onClick={() => setCollapsed(new Set())}
-            className="inline-flex items-center gap-1 rounded-lg border border-surface-border px-2 py-1 text-[10px] font-semibold text-ink-muted transition hover:border-brand-500/35 hover:text-ink"
+            onClick={() => setFocusId(parent.id)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-surface-border px-2.5 py-1.5 text-[11px] font-medium text-ink-muted transition-colors hover:border-ink-faint/50 hover:text-ink"
           >
-            <Expand className="h-3 w-3" /> Expandir tudo
+            <ArrowLeft className="h-3.5 w-3.5" /> Voltar
           </button>
-          <button
-            type="button"
-            onClick={() => setCollapsed(new Set(collectAll(mindMap.root)))}
-            className="inline-flex items-center gap-1 rounded-lg border border-surface-border px-2 py-1 text-[10px] font-semibold text-ink-muted transition hover:border-brand-500/35 hover:text-ink"
-          >
-            <Shrink className="h-3 w-3" /> Recolher
-          </button>
-          <div className="flex items-center gap-1 rounded-lg border border-surface-border px-1 py-0.5">
-            <button
-              type="button"
-              onClick={() => setZoom((value) => Math.max(0.6, Number((value - 0.1).toFixed(2))))}
-              className="grid h-6 w-6 place-items-center rounded-md text-ink-muted transition hover:bg-white/5 hover:text-ink"
-              aria-label="Diminuir zoom"
-            >
-              <Minus className="h-3 w-3" />
-            </button>
-            <span className="w-9 text-center text-[10px] font-semibold text-ink-faint">{Math.round(zoom * 100)}%</span>
-            <button
-              type="button"
-              onClick={() => setZoom((value) => Math.min(1.6, Number((value + 0.1).toFixed(2))))}
-              className="grid h-6 w-6 place-items-center rounded-md text-ink-muted transition hover:bg-white/5 hover:text-ink"
-              aria-label="Aumentar zoom"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(1)}
-              className="grid h-6 w-6 place-items-center rounded-md text-ink-muted transition hover:bg-white/5 hover:text-ink"
-              aria-label="Redefinir zoom"
-              title="Redefinir zoom"
-            >
-              <Maximize2 className="h-3 w-3" />
-            </button>
+        )}
+      </div>
+
+      <nav aria-label="Caminho do mapa mental" className="flex flex-wrap items-center gap-1">
+        {path.map((node, index) => {
+          const current = index === path.length - 1;
+          return (
+            <span key={node.id} className="inline-flex items-center gap-1">
+              {index > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-ink-faint" />}
+              <button
+                type="button"
+                onClick={() => setFocusId(node.id)}
+                aria-current={current ? "true" : undefined}
+                className={cn(
+                  "max-w-[13rem] truncate rounded px-1 py-0.5 text-[11px] transition-colors",
+                  current ? "font-medium text-ink" : "text-ink-muted hover:text-ink",
+                )}
+              >
+                {nodeLabel(node)}
+              </button>
+            </span>
+          );
+        })}
+      </nav>
+
+      <div className="rounded-2xl border border-surface-border bg-canvas/40 p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 text-[11px] text-ink-faint">
+              <span className={cn("h-1.5 w-1.5 rounded-full", KIND_DOT[focus.kind])} />
+              {KIND_LABEL[focus.kind]}
+            </p>
+            <h4 className="mt-1.5 font-display text-base font-semibold leading-snug text-ink">
+              <MathText text={nodeLabel(focus)} />
+            </h4>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {focus.source && <SourceBadge source={focus.source} compact />}
+            {focus.ref && (
+              <button
+                type="button"
+                onClick={() => onOpenReference(focus.ref!)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-surface-border px-2.5 py-1 text-[10px] font-semibold text-ink-muted transition hover:border-brand-500/40 hover:text-ink"
+              >
+                Abrir no material <ChevronRight className="h-3 w-3" />
+              </button>
+            )}
+            <SeekButton time={focus.time} onSeek={selectedSeek} />
+            {focus.ref && (
+              <FavoriteStar
+                active={isFavorite?.(selectedKind, focus.ref.id)}
+                onClick={onToggleFavorite
+                  ? () => onToggleFavorite({
+                      kind: selectedKind,
+                      id: focus.ref!.id,
+                      label: focus.label,
+                      lessonId: focus.source?.lessonId,
+                      startSec: focus.time?.startSec,
+                    })
+                  : undefined}
+              />
+            )}
           </div>
         </div>
-      </div>
 
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-surface-border bg-canvas/40 px-3 py-2 text-[10px] text-ink-faint">
-        <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-brand-400" /> Assunto principal</span>
-        <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-aqua-400" /> Conceito</span>
-        <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" /> Fórmula</span>
-        <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-ink-faint" /> Detalhe</span>
-        <span className="ml-auto hidden items-center gap-1 sm:inline-flex"><Sparkles className="h-3 w-3" /> Clique nos nós para navegar</span>
-      </div>
-
-      <div
-        ref={scrollerRef}
-        className="relative h-[460px] cursor-grab touch-pan-x touch-pan-y overflow-auto overscroll-contain rounded-2xl border border-surface-border bg-[radial-gradient(ellipse_at_top_left,rgba(115,85,246,.08),transparent_60%)] active:cursor-grabbing sm:h-[540px]"
-        onPointerDown={(event) => {
-          if ((event.target as HTMLElement).closest("button")) return;
-          const scroller = scrollerRef.current;
-          if (!scroller) return;
-          dragRef.current = {
-            x: event.clientX,
-            y: event.clientY,
-            left: scroller.scrollLeft,
-            top: scroller.scrollTop,
-          };
-          scroller.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          const drag = dragRef.current;
-          const scroller = scrollerRef.current;
-          if (!drag || !scroller) return;
-          scroller.scrollLeft = drag.left - (event.clientX - drag.x);
-          scroller.scrollTop = drag.top - (event.clientY - drag.y);
-        }}
-        onPointerUp={(event) => {
-          dragRef.current = null;
-          scrollerRef.current?.releasePointerCapture(event.pointerId);
-        }}
-        onPointerCancel={() => {
-          dragRef.current = null;
-        }}
-      >
-        <div style={{ width: layout.width * zoom, height: layout.height * zoom }}>
-          <div
-            className="relative"
-            style={{ width: layout.width, height: layout.height, transform: `scale(${zoom})`, transformOrigin: "top left" }}
-          >
-            <svg
-              width={layout.width}
-              height={layout.height}
-              className="pointer-events-none absolute inset-0"
-              aria-hidden
-            >
-              {layout.edges.map((edge, index) => (
-                <path
-                  key={`edge-${index}`}
-                  d={curve(edge.from, edge.to)}
-                  fill="none"
-                  stroke="rgba(139,112,255,.38)"
-                  strokeWidth={1.5}
-                />
-              ))}
-              {crossLinks.map((link, index) => {
-                const x1 = link.from.x + NODE_W;
-                const y1 = link.from.centerY;
-                const x2 = link.to.x;
-                const y2 = link.to.centerY;
-                const midX = (x1 + x2) / 2;
-                const midY = (y1 + y2) / 2;
-                return (
-                  <g key={`cross-${index}`}>
-                    <path
-                      d={`M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`}
-                      fill="none"
-                      stroke="rgba(34,211,238,.48)"
-                      strokeWidth={1.2}
-                      strokeDasharray="5 5"
-                    />
-                    <circle cx={midX} cy={midY} r={2.2} fill="rgba(34,211,238,.8)" />
-                    <title>{link.label}</title>
-                  </g>
-                );
-              })}
-            </svg>
-
-            {layout.nodes.map((positioned) => {
-              const { node, depth } = positioned;
-              const hasChildren = node.children.length > 0;
-              const isCollapsed = collapsed.has(node.id);
-              const isSelected = selectedId === node.id;
-              return (
-                <div
-                  key={node.id}
-                  className="group absolute"
-                  style={{ left: positioned.x, top: positioned.y, width: NODE_W, height: NODE_H }}
-                >
+        {focus.children.length > 0 ? (
+          <div className="mt-4">
+            <p className="mb-2 text-[11px] text-ink-faint">{branchCount(focus.children.length)} neste nível</p>
+            <ul className="relative ml-1.5 space-y-2 border-l border-surface-border/70 pl-4">
+              {focus.children.map((child) => (
+                <li key={child.id} className="relative">
+                  <span
+                    aria-hidden
+                    className="absolute -left-[17px] top-1/2 h-px w-4 -translate-y-1/2 bg-surface-border/70"
+                  />
                   <button
                     type="button"
-                    onClick={() => setSelectedId(node.id)}
-                    aria-expanded={hasChildren ? !isCollapsed : undefined}
-                    className={cn(
-                      "flex h-full w-full items-center gap-1.5 rounded-xl border px-2.5 pr-7 text-left transition-all duration-150",
-                      nodeColor(node.kind, depth),
-                      isSelected && "ring-2 ring-brand-300/70 ring-offset-1 ring-offset-canvas",
-                      "hover:brightness-110",
-                    )}
+                    onClick={() => setFocusId(child.id)}
+                    className="group flex w-full items-center gap-3 rounded-xl border border-surface-border/70 bg-surface/50 px-3.5 py-2.5 text-left transition-colors hover:border-brand-500/40 hover:bg-surface"
                   >
+                    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", KIND_DOT[child.kind])} />
                     <span className="min-w-0 flex-1">
-                      <span
-                        className={cn(
-                          "block truncate font-semibold leading-tight",
-                          node.kind === "root" ? "text-xs" : node.kind === "detail" ? "text-[10px]" : "text-[11px]",
-                        )}
-                        title={node.label}
-                      >
-                        <MathText text={node.label} />
+                      <span className="block text-sm leading-snug text-ink">
+                        <MathText text={displayLabel(child.label)} />
                       </span>
-                      {node.kind !== "detail" && (
-                        <span className={cn("mt-0.5 block truncate text-[9px]", node.kind === "root" ? "text-white/70" : "text-ink-faint")}>
-                          {node.kind === "root" ? "Aula" : node.kind === "topic" ? "Assunto" : node.kind === "concept" ? "Conceito" : "Fórmula"}
-                        </span>
-                      )}
+                      <span className="mt-0.5 block text-[11px] text-ink-faint">
+                        {KIND_LABEL[child.kind]}
+                        {child.children.length > 0 ? ` · ${branchCount(child.children.length)}` : ""}
+                      </span>
                     </span>
+                    {child.children.length > 0 && (
+                      <ChevronRight className="h-4 w-4 shrink-0 text-ink-faint transition-transform group-hover:translate-x-0.5" />
+                    )}
                   </button>
-                  {hasChildren && (
-                    <button
-                      type="button"
-                      onClick={() => toggle(node)}
-                      className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-md bg-black/25 text-current transition hover:bg-black/45"
-                      aria-label={isCollapsed ? "Expandir ramo" : "Recolher ramo"}
-                    >
-                      {isCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                </li>
+              ))}
+            </ul>
           </div>
-        </div>
+        ) : (
+          <p className="mt-3 text-xs text-ink-muted">Este é o fim deste ramo. A explicação está logo abaixo.</p>
+        )}
       </div>
 
-      {selected && (
-        <div className="rounded-2xl border border-brand-500/25 bg-surface/60 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-brand-300">
-                {selected.kind === "root" ? lessonTitle : selected.kind === "detail" ? "Detalhe do mapa" : "Explicação do nó"}
-              </p>
-              <h4 className="mt-1 font-display text-sm font-bold text-ink"><MathText text={selected.label} /></h4>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {selected.source && <SourceBadge source={selected.source} compact />}
-              {selected.ref && (
-                <button
-                  type="button"
-                  onClick={() => onOpenReference(selected.ref!)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-surface-border px-2.5 py-1 text-[10px] font-semibold text-ink-muted transition hover:border-brand-500/40 hover:text-ink"
-                >
-                  Abrir no material <ChevronRight className="h-3 w-3" />
-                </button>
-              )}
-              <SeekButton time={selected.time} onSeek={selectedSeek} />
-              {selected.ref && (
-                <FavoriteStar
-                  active={isFavorite?.(selectedKind, selected.ref.id)}
-                  onClick={onToggleFavorite
-                    ? () => onToggleFavorite({
-                        kind: selectedKind,
-                        id: selected.ref!.id,
-                        label: selected.label,
-                        lessonId: selected.source?.lessonId,
-                        startSec: selected.time?.startSec,
-                      })
-                    : undefined}
-                />
-              )}
-            </div>
+      <div className="rounded-2xl border border-surface-border bg-surface/50 p-4">
+        <p className="text-[11px] text-ink-faint">Explicação</p>
+        {focus.detail ? (
+          <MathText
+            text={focus.detail}
+            className="mt-1.5 block whitespace-pre-line text-sm leading-relaxed text-ink-muted"
+          />
+        ) : (
+          <p className="mt-1.5 text-sm text-ink-muted">
+            {focus.children.length > 0
+              ? "Escolha um dos ramos acima para ver os detalhes."
+              : "Este nó não tem explicação própria. Volte ao nível anterior."}
+          </p>
+        )}
+
+        {related.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-surface-border/70 pt-3">
+            <span className="text-[11px] text-ink-faint">Relacionado:</span>
+            {related.map((node) => (
+              <button
+                key={node.id}
+                type="button"
+                onClick={() => setFocusId(node.id)}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-surface-border bg-white/[0.03] px-2.5 py-1 text-[11px] text-ink-muted transition-colors hover:border-brand-500/40 hover:text-ink"
+              >
+                <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", KIND_DOT[node.kind])} />
+                <span className="truncate">{displayLabel(node.label)}</span>
+              </button>
+            ))}
           </div>
-          {selected.detail ? (
-            <MathText text={selected.detail} className="mt-2 block whitespace-pre-line text-xs leading-relaxed text-ink-muted" />
-          ) : (
-            <p className="mt-2 text-xs text-ink-faint">Selecione outro nó para ver a explicação correspondente.</p>
-          )}
-          {selected.children.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {selected.children.slice(0, 12).map((child) => (
-                <button
-                  key={child.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(child.id);
-                    setCollapsed((current) => {
-                      const next = new Set(current);
-                      next.delete(selected.id);
-                      return next;
-                    });
-                  }}
-                  className="rounded-full border border-surface-border bg-white/5 px-2 py-0.5 text-[10px] text-ink-muted transition hover:border-brand-500/35 hover:text-ink"
-                >
-                  {child.label.length > 34 ? `${child.label.slice(0, 31)}…` : child.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </section>
   );
 }
