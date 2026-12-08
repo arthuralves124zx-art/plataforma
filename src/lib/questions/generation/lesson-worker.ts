@@ -146,7 +146,7 @@ async function processOne(id: string): Promise<void> {
   if (!row) return;
 
   try {
-    const result = await generateWithRateLimitRetry(row.lessonId);
+    const result = await generateWithProviderRetry(row.lessonId);
     const status = result.created > 0 ? "completed" : "partial";
     await prisma.lessonQuestionGeneration.update({
       where: { id },
@@ -170,19 +170,27 @@ async function processOne(id: string): Promise<void> {
   }
 }
 
-/** Espera indicada por um 429 (limitada a 60s) ou um padrão curto. */
-function rateLimitDelay(error: unknown): number | null {
-  if (!(error instanceof ApiError) || error.status !== 429) return null;
-  const details = error.details as { retryAfterMs?: unknown } | undefined;
-  const ms = Number(details?.retryAfterMs);
-  return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 60_000) : 12_000;
+/** Espera antes de repetir uma falha temporária (429, 503 ou 504). */
+export function lessonWorkerRetryDelay(error: unknown, attempt: number): number | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.status === 429) {
+    const details = error.details as { retryAfterMs?: unknown } | undefined;
+    const ms = Number(details?.retryAfterMs);
+    return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 60_000) : 12_000;
+  }
+  if (error.status === 503 || error.status === 504) {
+    // Uma nova tentativa resolve indisponibilidade momentânea do provedor.
+    return attempt === 0 ? 15_000 : null;
+  }
+  return null;
 }
 
 /**
- * O worker roda em segundo plano, então pode esperar a janela de rate limit e
- * tentar de novo em vez de marcar a aula como falha definitiva.
+ * O worker roda em segundo plano, então pode esperar a janela de rate limit
+ * (ou uma falha temporária do provedor) e tentar de novo em vez de marcar a
+ * aula como falha definitiva.
  */
-async function generateWithRateLimitRetry(
+async function generateWithProviderRetry(
   lessonId: string,
 ): Promise<Awaited<ReturnType<typeof generateLessonQuestions>>> {
   const maxRetries = 2;
@@ -190,9 +198,9 @@ async function generateWithRateLimitRetry(
     try {
       return await generateLessonQuestions(lessonId);
     } catch (error) {
-      const delay = rateLimitDelay(error);
+      const delay = lessonWorkerRetryDelay(error, attempt);
       if (delay === null || attempt >= maxRetries) throw error;
-      logger.warn("Geração de questões limitada; tentando novamente após espera", {
+      logger.warn("Geração de questões falhou temporariamente; tentando novamente após espera", {
         lessonId,
         attempt: attempt + 1,
         delayMs: delay,
