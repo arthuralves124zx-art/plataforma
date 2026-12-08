@@ -339,6 +339,25 @@ describe("Serviço de geração", () => {
     expect(activity.provider).toBe("groq");
   });
 
+  it("aciona o fallback Groq quando o provedor primário estoura o tempo", async () => {
+    const calls: string[] = [];
+    const activity = await generateQuestionActivity(
+      { userId, subjectId: mathSubjectId, topicId: null, difficulty: "medio", count: 1 },
+      {
+        generate: async ({ provider }) => {
+          calls.push(provider);
+          if (provider === "openrouter") {
+            throw new OpenRouterError("A geração demorou demais.", "timeout", 408);
+          }
+          return payload(1);
+        },
+      },
+    );
+
+    expect(calls).toEqual(["openrouter", "groq"]);
+    expect(activity.provider).toBe("groq");
+  });
+
   it("não aciona o fallback em erro definitivo do provedor", async () => {
     const generate = vi.fn(async () => {
       throw new OpenRouterError("requisição inválida", "http", 400);

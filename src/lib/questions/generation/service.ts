@@ -225,6 +225,23 @@ export function isTransientProviderError(error: unknown): boolean {
   return false;
 }
 
+/**
+ * O provedor primário estourou o tempo de resposta. A transcrição longa pode
+ * deixar o Gemini lento; nesse caso o fallback costuma concluir em menos tempo,
+ * então o timeout também deve acionar outro provedor (não é erro definitivo).
+ */
+export function isProviderTimeout(error: unknown): boolean {
+  if (error instanceof OpenRouterError) return error.kind === "timeout";
+  if (error instanceof GeminiError) return error.kind === "timeout";
+  if (error instanceof GroqError) return error.kind === "timeout";
+  return false;
+}
+
+/** Erros em que tentar o provedor de fallback é razoável. */
+export function canUseFallback(error: unknown): boolean {
+  return isRateLimited(error) || isTransientProviderError(error) || isProviderTimeout(error);
+}
+
 export function providerUnavailable(error: unknown, provider: QuestionProvider): never {
   logger.warn("Falha na geração de questões por IA", {
     provider,
@@ -408,7 +425,7 @@ export async function generateQuestionActivity(
   } catch (error) {
     const fallback = resolveFallbackProvider();
     const canFallback =
-      (isRateLimited(error) || isTransientProviderError(error)) &&
+      canUseFallback(error) &&
       fallback.provider !== resolution.provider &&
       (fallback.configured || Boolean(deps.generate));
 
@@ -534,7 +551,7 @@ export async function generateQuestionReasoning(
   } catch (error) {
     const fallback = resolveFallbackProvider();
     const canFallback =
-      (isRateLimited(error) || isTransientProviderError(error)) &&
+      canUseFallback(error) &&
       provider !== fallback.provider &&
       (fallback.configured || Boolean(deps.generate));
 

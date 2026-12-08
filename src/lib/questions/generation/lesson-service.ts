@@ -14,10 +14,9 @@ import {
 } from "./lesson-prompt";
 import { resolveFallbackProvider, resolveProvider } from "./providers";
 import {
+  canUseFallback,
   createQuestionGenerator,
   generateWithRepair,
-  isRateLimited,
-  isTransientProviderError,
   providerUnavailable,
   type GenerateFn,
 } from "./service";
@@ -280,7 +279,7 @@ async function callProviderFor(
   } catch (error) {
     const fallback = resolveFallbackProvider();
     const canFallback =
-      (isRateLimited(error) || isTransientProviderError(error)) &&
+      canUseFallback(error) &&
       fallback.provider !== resolution.provider &&
       (fallback.configured || Boolean(issue.deps.generate));
     if (!canFallback) providerUnavailable(error, resolution.provider);

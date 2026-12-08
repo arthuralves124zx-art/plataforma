@@ -167,6 +167,24 @@ describe("Geração de questões por aula concluída", () => {
     expect(storedMeta).toBe(0);
   });
 
+  it("aciona o fallback quando o provedor primário estoura o tempo", async () => {
+    const { GeminiError } = await import("../src/lib/ai/gemini");
+    const calls: string[] = [];
+    const result = await generateLessonQuestions(lessonId, {
+      generate: async ({ provider }) => {
+        calls.push(provider);
+        if (provider === "gemini") {
+          throw new GeminiError("A geração demorou demais.", "timeout", 408);
+        }
+        return payload(3);
+      },
+    });
+
+    expect(calls).toEqual(["gemini", "groq"]);
+    expect(result.provider).toBe("groq");
+    expect(result.created).toBeGreaterThan(0);
+  });
+
   it("gera questões de cobertura para um módulo com pouca oferta", async () => {
     const result = await generateModuleQuestions(moduleId, 1, {
       generate: async () => ({ questions: [lessonQuestion(50, { topic: "Funções", difficulty: "dificil" })] }),
