@@ -15,6 +15,8 @@ export const transcriptQuerySchema = z.object({ lessonId });
 export const startTranscriptSchema = z.object({
   lessonId,
   language: z.string().trim().min(2).max(20).default("pt-BR"),
+  /** Apaga transcrição/apostila atuais e recomeça a captura do zero. */
+  restart: z.boolean().optional().default(false),
 });
 
 const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/;

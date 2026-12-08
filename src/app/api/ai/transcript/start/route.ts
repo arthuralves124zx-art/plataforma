@@ -10,6 +10,7 @@ import {
   lessonExists,
   nextSeqFor,
   releaseLock,
+  resetTranscriptArtifacts,
   startTranscriptRecord,
   touchLock,
 } from "@/lib/ai/store";
@@ -32,11 +33,11 @@ export async function POST(request: NextRequest) {
 
     if (!(await lessonExists(input.lessonId))) throw new ApiError(404, "Aula não encontrada.");
 
-    if (await isFullyCompleted(input.lessonId)) {
+    if (!input.restart && (await isFullyCompleted(input.lessonId))) {
       return json({ cached: true, status: "completed" }, 200, { "Cache-Control": "no-store" });
     }
 
-    const existing = await getTranscript(input.lessonId);
+    let existing = await getTranscript(input.lessonId);
     if (existing?.status === "finalizing") {
       throw new ApiError(409, "A transcrição está sendo finalizada. Tente novamente em instantes.");
     }
@@ -82,6 +83,10 @@ export async function POST(request: NextRequest) {
     }
 
     try {
+      if (input.restart) {
+        await resetTranscriptArtifacts(input.lessonId);
+        existing = null;
+      }
       const transcript = await startTranscriptRecord({
         lessonId: input.lessonId,
         language: input.language,

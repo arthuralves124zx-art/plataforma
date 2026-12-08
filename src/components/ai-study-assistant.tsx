@@ -7,6 +7,7 @@ import {
   GraduationCap,
   Loader2,
   Play,
+  RefreshCw,
   Sparkles,
 } from "lucide-react";
 import { ApiRequestError, apiFetch, formatTime } from "@/lib/client/api";
@@ -197,6 +198,7 @@ export function AiStudyAssistant({
 }) {
   const [supportIssue, setSupportIssue] = useState<string | null>(null);
   const [showConsent, setShowConsent] = useState(false);
+  const [showRestart, setShowRestart] = useState(false);
   const [starting, setStarting] = useState(false);
   const [active, setActive] = useState(false);
   const [status, setStatus] = useState<CaptureStatus>("idle");
@@ -459,6 +461,13 @@ export function AiStudyAssistant({
 
     recorder.ondataavailable = (event) => {
       if (event.data && event.data.size > 0) partsRef.current.push(event.data);
+      // `setInterval` é suspenso em aba em segundo plano; os eventos de dados
+      // continuam chegando. Rotacionar aqui evita um único blob de 20+ minutos
+      // (que estoura o limite do Whisper e transcreve só o começo).
+      const current = videoRef.current;
+      if (current && activeRef.current && timelineRef.current.shouldRotate(current.currentTime, chunkSecRef.current)) {
+        stopRecorderRef.current("rotate", false);
+      }
     };
     recorder.onerror = () => {
       setError("Ocorreu uma falha ao gravar o áudio da aula. A transcrição pode ficar incompleta.");
@@ -608,14 +617,16 @@ export function AiStudyAssistant({
     if (!recorderRef.current) void finishRef.current();
   }
 
-  async function activate() {
+  async function activate(restart = false) {
     if (startingRef.current || activeRef.current) return;
     startingRef.current = true;
     try {
       setShowConsent(false);
+      setShowRestart(false);
       setError("");
       setNotice("");
-      const summaryContinuation = hasMaterialContent(material) && !materialCoversLesson(material, lessonDurationSec);
+      const summaryContinuation =
+        !restart && hasMaterialContent(material) && !materialCoversLesson(material, lessonDurationSec);
       const resumePoint = analyzedUntilSec ?? materialAnalyzedUntil(material);
       const plan = planCapture(captureEnvironment());
       if (!plan.ok) {
@@ -651,7 +662,7 @@ export function AiStudyAssistant({
 
       const data = await apiFetch<StartResponse>("/api/ai/transcript/start", {
         method: "POST",
-        body: JSON.stringify({ lessonId, language: navigator.language || "pt-BR" }),
+        body: JSON.stringify({ lessonId, language: navigator.language || "pt-BR", restart }),
       });
 
       if (data.cached || data.status === "completed") {
@@ -679,6 +690,16 @@ export function AiStudyAssistant({
         setNotice(
           `Retomando a análise de ${formatTime(target)}. O resumo anterior será preservado e complementado.`,
         );
+      }
+
+      if (restart) {
+        setSegments([]);
+        setMaterial(null);
+        setStale(false);
+        setAnalyzedUntilSec(null);
+        setPending(0);
+        if (Number.isFinite(video.duration) && video.duration > 0) video.currentTime = 0;
+        setNotice("Transcrição e apostila anteriores apagadas. Dê play para gravar a aula desde o início.");
       }
 
       timelineRef.current = new CaptureTimeline();
@@ -1144,6 +1165,37 @@ export function AiStudyAssistant({
           <p className="text-xs text-ink-muted">
             O material desta aula já foi gerado, mas não foi retornado pelo servidor. Recarregue a página.
           </p>
+        )}
+
+        {!active && !starting && (hasSummary || status === "completed") && (
+          <div className="border-t border-surface-border pt-4">
+            {!showRestart ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-ink-muted">Precisa refazer a transcrição e a apostila desta aula?</p>
+                <Button size="sm" variant="ghost" onClick={() => setShowRestart(true)} disabled={Boolean(supportIssue)}>
+                  <RefreshCw className="h-4 w-4" /> Regerar análise
+                </Button>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-red-100">
+                <p className="flex items-center gap-2 text-sm font-semibold">
+                  <AlertCircle className="h-4 w-4" /> Regerar análise do zero
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-red-100/85">
+                  Isso apaga a transcrição e a apostila atuais desta aula e grava o áudio novamente. Progresso,
+                  anotações e questões já geradas são mantidos.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => void activate(true)} loading={starting}>
+                    Apagar e regravar
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setShowRestart(false)}>
+                    Cancelar
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
         )}
       </div>
     </Card>

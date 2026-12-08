@@ -81,6 +81,19 @@ export async function getTranscriptBundle(lessonId: string) {
  * análise interrompida no meio também pode ter sido marcada como concluída no
  * passado, e o aluno precisa poder continuar de onde parou.
  */
+/**
+ * Apaga transcrição, segmentos e material de uma aula para permitir uma nova
+ * captura do zero ("Regerar análise"). Não toca em progresso, anotações nem
+ * questões já geradas.
+ */
+export async function resetTranscriptArtifacts(lessonId: string) {
+  await prisma.$transaction([
+    prisma.lessonTranscriptSegment.deleteMany({ where: { lessonId } }),
+    prisma.lessonStudyMaterial.deleteMany({ where: { lessonId } }),
+    prisma.lessonTranscript.deleteMany({ where: { lessonId } }),
+  ]);
+}
+
 export async function isFullyCompleted(lessonId: string): Promise<boolean> {
   const [transcript, material, lesson] = await Promise.all([
     getTranscript(lessonId),
