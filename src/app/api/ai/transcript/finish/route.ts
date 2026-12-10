@@ -311,6 +311,9 @@ export async function POST(request: NextRequest) {
       if (geminiError?.status === 429) {
         throw new ApiError(429, "Cota gratuita atingida. Tente novamente mais tarde.");
       }
+      if (geminiError?.status === 503) {
+        throw new ApiError(503, "O provedor de IA está sobrecarregado agora. Tente novamente em instantes.");
+      }
       if (geminiError?.kind === "timeout") {
         throw new ApiError(504, "A geração do material demorou demais. Tente novamente.");
       }

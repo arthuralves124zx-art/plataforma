@@ -169,7 +169,6 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       const geminiError = error instanceof GeminiError ? error : null;
       const message = (error instanceof Error ? error.message : "Falha ao gerar o material.").slice(0, 500);
-      const definitive = geminiError?.status === 401 || geminiError?.status === 403;
       await markMaterialFailed(lessonId, message, env.GEMINI_MODEL);
 
       if (geminiError?.kind === "config") {
@@ -178,10 +177,13 @@ export async function POST(request: NextRequest) {
       if (geminiError?.status === 429) {
         throw new ApiError(429, "Cota gratuita atingida. Tente novamente mais tarde.");
       }
+      if (geminiError?.status === 503) {
+        throw new ApiError(503, "O provedor de IA está sobrecarregado agora. Tente novamente em instantes.");
+      }
       if (geminiError?.kind === "timeout") {
         throw new ApiError(504, "A geração do material demorou demais. Tente novamente.");
       }
-      throw new ApiError(definitive ? 502 : 502, message);
+      throw new ApiError(502, message);
     }
   } catch (error) {
     return handleApiError(error);

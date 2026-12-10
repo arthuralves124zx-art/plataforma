@@ -17,6 +17,19 @@ import {
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
+/** Erros de capacidade/cota do Gemini são passageiros; vale insistir. */
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const MAX_ATTEMPTS = 5;
+
+function retryDelayMs(attempt: number, retryAfterSec?: number): number {
+  if (retryAfterSec && retryAfterSec > 0) return Math.min(retryAfterSec * 1000, 6_000);
+  const base = 700 * 2 ** (attempt - 1);
+  return Math.min(base + Math.floor(Math.random() * 400), 6_000);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export type GeminiErrorKind = "config" | "http" | "timeout" | "network" | "invalid" | "blocked";
 
@@ -99,44 +112,73 @@ export async function generateGeminiJson<T>(options: GenerateJsonOptions<T>): Pr
   const temperature = options.temperature ?? 0.15;
   const url = `${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature,
-          responseMimeType: "application/json",
-          ...(options.jsonSchema ? { responseSchema: options.jsonSchema } : {}),
-          maxOutputTokens,
-        },
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (error) {
-    const name = (error as { name?: string } | null)?.name ?? "";
-    if (name === "TimeoutError" || name === "AbortError") {
-      throw new GeminiError("A geração do material demorou demais.", "timeout", 408);
-    }
-    throw new GeminiError("Falha de rede ao falar com o Gemini.", "network", 0);
-  }
+  const body = JSON.stringify({
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature,
+      responseMimeType: "application/json",
+      ...(options.jsonSchema ? { responseSchema: options.jsonSchema } : {}),
+      maxOutputTokens,
+    },
+  });
 
-  if (!response.ok) {
+  let response: Response | null = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    try {
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      const name = (error as { name?: string } | null)?.name ?? "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new GeminiError("A geração do material demorou demais.", "timeout", 408);
+      }
+      if (attempt === MAX_ATTEMPTS) {
+        throw new GeminiError("Falha de rede ao falar com o Gemini.", "network", 0);
+      }
+      logger.warn("Falha de rede ao falar com o Gemini; tentando novamente", {
+        attempt,
+        label: options.label,
+        model,
+      });
+      await sleep(retryDelayMs(attempt));
+      continue;
+    }
+
+    if (response.ok) break;
+
     let detail = "";
     try {
       detail = (await response.text()).slice(0, 500);
     } catch {
       detail = "";
     }
-    const retryAfter = Number(response.headers.get("retry-after"));
-    throw new GeminiError(
+    const retryAfterHeader = Number(response.headers.get("retry-after"));
+    const retryAfterSec = Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : undefined;
+    const failure = new GeminiError(
       `Gemini respondeu ${response.status}${detail ? `: ${detail}` : ""}`,
       "http",
       response.status,
-      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+      retryAfterSec,
     );
+    if (!RETRYABLE_STATUS.has(response.status) || attempt === MAX_ATTEMPTS) throw failure;
+
+    logger.warn("Gemini indisponível; tentando novamente", {
+      attempt,
+      status: response.status,
+      label: options.label,
+      model,
+      retryAfterSec,
+    });
+    response = null;
+    await sleep(retryDelayMs(attempt, retryAfterSec));
+  }
+
+  if (!response) {
+    throw new GeminiError("Falha de rede ao falar com o Gemini.", "network", 0);
   }
 
   let payload: unknown;
