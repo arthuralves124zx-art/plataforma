@@ -133,7 +133,7 @@ describe("Roteamento de provedores", () => {
     expect(math.model).toBe(
       process.env.OPENROUTER_MATH_MODEL ?? "nvidia/nemotron-3-ultra-550b-a55b:free",
     );
-    expect(history.model).toBe(process.env.GEMINI_QUESTION_MODEL ?? "gemini-3.8-flash");
+    expect(history.model).toBe(process.env.GEMINI_QUESTION_MODEL ?? "gemini-3.5-flash");
   });
 });
 

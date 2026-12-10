@@ -30,8 +30,8 @@ const raw = z.object({
   OPENROUTER_API_KEY: z.string().optional(),
   OPENROUTER_BASE_URL: z.string().url().default("https://openrouter.ai/api/v1"),
   OPENROUTER_MATH_MODEL: z.string().min(1).default("nvidia/nemotron-3-ultra-550b-a55b:free"),
-  GEMINI_QUESTION_MODEL: z.string().min(1).default("gemini-3.8-flash"),
-  GROQ_QUESTION_MODEL: z.string().min(1).default("openai/gpt-oss-120b"),
+  GEMINI_QUESTION_MODEL: z.string().min(1).default("gemini-3.5-flash"),
+  GROQ_QUESTION_MODEL: z.string().min(1).default("qwen/qwen3.8-27b"),
   // Chave separada para o fallback de questões (não consome a cota da transcrição).
   GROQ_QUESTION_API_KEY: z.string().optional(),
   QUESTION_AI_MAX_QUESTIONS: z.coerce.number().int().positive().default(10),

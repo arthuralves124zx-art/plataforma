@@ -159,6 +159,7 @@ function buildRepairPrompt(prompt: string): string {
     "Gere novamente a resposta completa, corrigindo o formato.",
     "Responda SOMENTE com um JSON válido, sem markdown e sem texto antes ou depois do JSON.",
     "Mantenha exatamente a mesma tarefa e as mesmas regras do pedido original abaixo.",
+    "Mantenha rigorosamente o idioma português do Brasil; não traduza para inglês.",
     "",
     prompt,
   ].join("\n");
