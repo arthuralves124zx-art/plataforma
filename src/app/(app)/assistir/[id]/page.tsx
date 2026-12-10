@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Clock3, ListVideo } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock3, Download, FileText, ListVideo } from "lucide-react";
 import { currentUser } from "@/lib/auth";
 import { getLessonForUser } from "@/lib/queries";
 import { aiAssistantEnabled } from "@/lib/env";
@@ -8,6 +8,8 @@ import { VideoPlayer, type PlayerLesson } from "@/components/video-player";
 import { LessonSidebarList, type LessonSidebarSibling } from "@/components/lesson-sidebar-list";
 import { prisma } from "@/lib/db";
 import { Badge, Card, ProgressBar } from "@/components/ui";
+import { formatBytes } from "@/lib/client/api";
+import { displayPdfTitle, PDF_CATEGORY_LABELS, type PdfCategory } from "@/lib/pdf-catalog";
 
 export default async function WatchPage({
   params,
@@ -40,6 +42,22 @@ export default async function WatchPage({
   const sourceIds = new Set(sources.map((s) => s.id));
   const completedCount = moduleProgress.filter((p) => p.completed && sourceIds.has(p.lessonId)).length;
   const modulePercent = sources.length ? Math.round((completedCount / sources.length) * 100) : 0;
+
+  const moduleFiles = await prisma.moduleFile.findMany({
+    where: { moduleId: lesson.module.id },
+    orderBy: [{ category: "asc" }, { position: "asc" }],
+    select: {
+      id: true,
+      title: true,
+      label: true,
+      fileName: true,
+      category: true,
+      sizeBytes: true,
+      importStatus: true,
+      driveFileId: true,
+      storageBackend: true,
+    },
+  });
 
   const sections = sources.map((source) => ({
     source,
@@ -106,6 +124,43 @@ export default async function WatchPage({
             </div>
             {lesson.description && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-ink-muted">{lesson.description}</p>}
           </div>
+
+          {moduleFiles.length > 0 && (
+            <Card className="overflow-hidden">
+              <div className="flex flex-wrap items-center gap-2 border-b border-surface-border px-4 py-3.5 sm:px-5">
+                <FileText className="h-4 w-4 text-brand-300" />
+                <h2 className="font-display text-sm font-bold">PDFs do módulo</h2>
+                <Badge tone="neutral">{moduleFiles.length}</Badge>
+                <Link href={`/modulos/${lesson.module.id}`} className="ml-auto text-[11px] text-ink-muted transition hover:text-ink">Ver módulo</Link>
+              </div>
+              <div>
+                {moduleFiles.map((file) => {
+                  const unavailable = file.importStatus !== "ready" || (!file.driveFileId && file.storageBackend === "drive");
+                  const subtema = displayPdfTitle(file.title, lesson.module.name);
+                  return (
+                    <a
+                      key={file.id}
+                      href={unavailable ? undefined : `/api/files/${file.id}`}
+                      target={unavailable ? undefined : "_blank"}
+                      rel={unavailable ? undefined : "noopener noreferrer"}
+                      className={`flex items-center gap-3 border-b border-surface-border/50 px-4 py-3 transition last:border-b-0 sm:px-5 ${unavailable ? "cursor-not-allowed opacity-55" : "hover:bg-white/[0.035]"}`}
+                    >
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand-500/10 text-brand-300"><FileText className="h-4 w-4" /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium">
+                          {file.label}
+                          <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-brand-200/70">{PDF_CATEGORY_LABELS[file.category as PdfCategory] ?? file.category}</span>
+                        </span>
+                        {subtema && <span className="block truncate text-xs text-brand-200/80">{subtema}</span>}
+                        <span className="block truncate text-[11px] text-ink-faint">{file.fileName}{file.sizeBytes ? ` · ${formatBytes(Number(file.sizeBytes))}` : ""}{unavailable ? " · indisponível" : ""}</span>
+                      </span>
+                      {!unavailable && <Download className="h-4 w-4 shrink-0 text-ink-muted" />}
+                    </a>
+                  );
+                })}
+              </div>
+            </Card>
+          )}
         </div>
 
         <aside className="xl:sticky xl:top-24 xl:self-start">

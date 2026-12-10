@@ -101,34 +101,12 @@ export default async function ModulePage({ params }: { params: Promise<{ id: str
         </div>
       </header>
 
-      <section>
-        <SectionHeading eyebrow="Aulas" title="Lista de aulas" description="Os exemplos ficam dentro da aula fonte. Selecione um vídeo para assistir; o progresso é salvo automaticamente." />
-        <Card className="overflow-hidden">
-          {module.sections.length ? module.sections.map((section, index) => (
-            <div key={section.id} className="border-b border-surface-border last:border-b-0">
-              <LessonRow lesson={section} number={String(index + 1).padStart(2, "0")} />
-              {section.examples.length > 0 && (
-                <div className="border-t border-surface-border/60 bg-white/[0.015]">
-                  {section.examples.map((example) => (
-                    <div key={example.id} className="border-b border-surface-border/50 last:border-b-0">
-                      <LessonRow lesson={example} number="" compact />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )) : (
-            <div className="px-5 py-14 text-center"><Circle className="mx-auto mb-3 h-8 w-8 text-ink-faint" /><p className="text-sm text-ink-muted">Nenhuma aula neste módulo ainda.</p></div>
-          )}
-        </Card>
-      </section>
-
       {fileGroups.length > 0 && (
         <section>
           <SectionHeading eyebrow="Materiais" title="Materiais do módulo" description="PDFs de apoio separados por tipo. Clique em um arquivo para abrir ou baixar." />
           <Card className="overflow-hidden">
             {fileGroups.map((group) => (
-              <details key={group.key} className="group border-b border-surface-border last:border-b-0">
+              <details key={group.key} open className="group border-b border-surface-border last:border-b-0">
                 <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-4 transition hover:bg-white/[0.035] [&::-webkit-details-marker]:hidden sm:px-5">
                   <FileText className="h-5 w-5 shrink-0 text-brand-300" />
                   <span className="font-semibold">{group.label}</span>
@@ -163,6 +141,29 @@ export default async function ModulePage({ params }: { params: Promise<{ id: str
           </Card>
         </section>
       )}
+
+      <section>
+        <SectionHeading eyebrow="Aulas" title="Lista de aulas" description="Os exemplos ficam dentro da aula fonte. Selecione um vídeo para assistir; o progresso é salvo automaticamente." />
+        <Card className="overflow-hidden">
+          {module.sections.length ? module.sections.map((section, index) => (
+            <div key={section.id} className="border-b border-surface-border last:border-b-0">
+              <LessonRow lesson={section} number={String(index + 1).padStart(2, "0")} />
+              {section.examples.length > 0 && (
+                <div className="border-t border-surface-border/60 bg-white/[0.015]">
+                  {section.examples.map((example) => (
+                    <div key={example.id} className="border-b border-surface-border/50 last:border-b-0">
+                      <LessonRow lesson={example} number="" compact />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )) : (
+            <div className="px-5 py-14 text-center"><Circle className="mx-auto mb-3 h-8 w-8 text-ink-faint" /><p className="text-sm text-ink-muted">Nenhuma aula neste módulo ainda.</p></div>
+          )}
+        </Card>
+      </section>
+
     </div>
   );
 }

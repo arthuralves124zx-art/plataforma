@@ -12,7 +12,7 @@ export async function getCatalog() {
         // Módulo vazio (só existe no seed) também não é disponibilizado.
         where: { lessons: { some: {} } },
         include: {
-          _count: { select: { lessons: true } },
+          _count: { select: { lessons: true, files: true } },
           lessons: { select: { parentLessonId: true } },
         },
       },
@@ -26,9 +26,11 @@ export async function getCatalog() {
         ...module,
         lessonCount: lessons.filter((l) => !l.parentLessonId).length,
         exampleCount: lessons.filter((l) => l.parentLessonId).length,
+        fileCount: _count.files,
       })),
       lessonCount: sources.length,
       exampleCount: subject.modules.reduce((sum, module) => sum + module._count.lessons, 0) - sources.length,
+      fileCount: subject.modules.reduce((sum, module) => sum + module._count.files, 0),
     };
   });
 }
@@ -45,7 +47,7 @@ export async function getSubject(slugOrId: string) {
         // Um módulo sem aula não aparece na matéria nem na contagem de módulos.
         where: { lessons: { some: {} } },
         orderBy: [{ front: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
-        include: { _count: { select: { lessons: true } }, lessons: { select: { id: true, parentLessonId: true } } },
+        include: { _count: { select: { lessons: true, files: true } }, lessons: { select: { id: true, parentLessonId: true } } },
       },
     },
   });

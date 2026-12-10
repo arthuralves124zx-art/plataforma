@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowRight, BookOpen, Play } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, FileText, Play } from "lucide-react";
 import { currentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getSubject } from "@/lib/queries";
@@ -81,6 +81,7 @@ export default async function SubjectPage({ params }: { params: Promise<{ slug: 
                     <div className="mt-6 flex items-center gap-2 text-xs text-ink-faint">
                       <BookOpen className="h-3.5 w-3.5" /> {total} aulas
                       {examples > 0 && <span>· {examples} exemplos</span>}
+                      {module._count.files > 0 && <span className="flex items-center gap-1 text-brand-200"><FileText className="h-3.5 w-3.5" /> {module._count.files} PDFs</span>}
                       {done > 0 && <span className="ml-auto flex items-center gap-1 text-emerald-300"><Play className="h-3 w-3" /> {done} concluídas</span>}
                     </div>
                     <ProgressBar value={percent} className="mt-3" tone={percent === 100 ? "green" : "brand"} />

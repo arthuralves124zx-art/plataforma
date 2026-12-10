@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, BookOpen, Layers3 } from "lucide-react";
+import { ArrowRight, BookOpen, FileText, Layers3 } from "lucide-react";
 import { getCatalog } from "@/lib/queries";
 import { SubjectIcon } from "@/components/subject-icon";
 import { Badge, Card, EmptyState, SectionHeading } from "@/components/ui";
@@ -42,6 +42,7 @@ export default async function SubjectsPage() {
                     <div className="mt-6 flex flex-wrap gap-2">
                       <Badge tone="neutral"><Layers3 className="h-3 w-3" /> {subject.modules.length} módulos</Badge>
                       <Badge tone="neutral"><BookOpen className="h-3 w-3" /> {subject.lessonCount} aulas</Badge>
+                      {subject.fileCount > 0 && <Badge tone="neutral"><FileText className="h-3 w-3" /> {subject.fileCount} PDFs</Badge>}
                       {subject.exampleCount > 0 && <Badge tone="neutral">{subject.exampleCount} exemplos</Badge>}
                     </div>
                   </div>
