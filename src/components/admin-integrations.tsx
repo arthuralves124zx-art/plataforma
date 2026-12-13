@@ -388,6 +388,9 @@ export function AdminIntegrations({ subjects, topics, jobs, notice }: { subjects
           <Card className="space-y-5 p-6">
             <div className="flex items-center justify-between"><h2 className="font-display text-lg font-bold">OAuth 2.0</h2><Badge tone={drive?.connected ? "green" : "amber"}>{drive?.connected ? "Conectado" : "Não conectado"}</Badge></div>
             <p className="text-xs text-ink-muted">Crie credenciais do tipo “Aplicativo para desktop” no Google Cloud, habilite a Drive API e informe Client ID/Secret.</p>
+            {drive && !drive.connected && drive.reason && (
+              <p className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-200">{drive.reason}</p>
+            )}
             {driveConfig?.redirectUri && (
               <div className="space-y-1">
                 <p className="text-[11px] text-ink-muted">

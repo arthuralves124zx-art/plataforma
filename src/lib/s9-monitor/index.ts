@@ -298,6 +298,31 @@ function skippedSshCheck(id: S9CheckId, label: string): S9Check {
   };
 }
 
+async function checkDrive(): Promise<CheckOutcome> {
+  const { getDriveClient } = await import("../storage/drive");
+  const { isDriveAuthError } = await import("../storage/drive-errors");
+  try {
+    const drive = await getDriveClient();
+    const about = await drive.about.get({ fields: "user(emailAddress)" });
+    const email = about.data.user?.emailAddress;
+    return {
+      status: "pass",
+      detail: email ? `OAuth válido (${email}). Vídeos e PDFs podem ser entregues.` : "OAuth válido; vídeos e PDFs podem ser entregues.",
+    };
+  } catch (error) {
+    if (isDriveAuthError(error)) {
+      return {
+        status: "fail",
+        detail: "Conexão com o Google Drive expirada/revogada — reconecte em Admin → Integrações.",
+      };
+    }
+    return {
+      status: "warn",
+      detail: `Falha ao consultar o Google Drive: ${error instanceof Error ? error.message.slice(0, 140) : "erro desconhecido"}`,
+    };
+  }
+}
+
 async function collectSnapshot(): Promise<S9MonitorSnapshot> {
   const started = Date.now();
   const canSsh = await sshKeyAvailable();
@@ -311,6 +336,7 @@ async function collectSnapshot(): Promise<S9MonitorSnapshot> {
     runCheck("tunnel", "Túnel Cloudflare (luminn.stream)", checkTunnel),
   ]);
   checks.push(local, lan, tunnel);
+  checks.push(await runCheck("drive", "Google Drive (OAuth e leitura)", checkDrive));
 
   if (canSsh) {
     checks.push(await runCheck("cloudflared", "Processo cloudflared no S9", checkCloudflared));

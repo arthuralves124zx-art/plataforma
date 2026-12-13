@@ -6,6 +6,7 @@ export type S9CheckId =
   | "ssh-local"
   | "lan"
   | "tunnel"
+  | "drive"
   | "cloudflared"
   | "tunnel-log"
   | "disk"

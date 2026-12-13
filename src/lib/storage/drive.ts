@@ -11,6 +11,7 @@ import { appUrl, env } from "../env";
 import { ApiError } from "../http";
 import { logger } from "../logger";
 import { CACHE_ROOT, parseRangeHeader, resolveInside, streamLocalFile, type ByteRange, type RangeResult } from "./local";
+import { DRIVE_RECONNECT_MESSAGE, DRIVE_RECONNECT_REASON, isDriveAuthError } from "./drive-errors";
 
 const pipe = promisify(pipeline);
 
@@ -25,7 +26,11 @@ async function getToken(key: string): Promise<string | null> {
 }
 
 export async function saveTokens(tokens: Record<string, unknown>) {
-  const encrypted = encrypt(JSON.stringify(tokens));
+  // Merge com o registro atual: uma reconexão que não devolva refresh_token
+  // não pode apagar o refresh_token antigo (perderia o acesso por completo).
+  const current = await getToken("tokens");
+  const merged = { ...(current ? (JSON.parse(current) as Record<string, unknown>) : {}), ...tokens };
+  const encrypted = encrypt(JSON.stringify(merged));
   await prisma.credential.upsert({
     where: { provider_key: { provider: "google", key: "tokens" } },
     create: { provider: "google", key: "tokens", value: encrypted },
@@ -113,6 +118,9 @@ export async function driveStatus() {
     };
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    if (isDriveAuthError(error)) {
+      throw new ApiError(409, DRIVE_RECONNECT_MESSAGE, { reason: DRIVE_RECONNECT_REASON });
+    }
     throw new ApiError(409, "Não foi possível verificar a conexão com o Google Drive.", {
       reason: error instanceof Error ? error.message.slice(0, 200) : "erro desconhecido",
     });
@@ -251,10 +259,14 @@ export async function streamDriveRange(
   const headers: Record<string, string> = {};
   if (requested) headers.Range = `bytes=${requested.start}-${requested.end}`;
 
-  const response = (await drive.files.get(
-    { fileId, alt: "media" },
-    { responseType: "stream", headers },
-  )) as unknown as { status?: number; data: Readable; headers?: Record<string, string> };
+  const response = (await drive.files
+    .get({ fileId, alt: "media" }, { responseType: "stream", headers })
+    .catch((error: unknown) => {
+      if (isDriveAuthError(error)) {
+        throw new ApiError(409, DRIVE_RECONNECT_MESSAGE, { reason: DRIVE_RECONNECT_REASON });
+      }
+      throw error;
+    })) as unknown as { status?: number; data: Readable; headers?: Record<string, string> };
 
   if (requested && response.status === 206) {
     const nodeStream = response.data;

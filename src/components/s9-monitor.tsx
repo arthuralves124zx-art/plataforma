@@ -47,6 +47,7 @@ const CHECK_ICONS: Record<string, LucideIcon> = {
   "ssh-local": Server,
   lan: Wifi,
   tunnel: Cloud,
+  drive: Cloud,
   cloudflared: RadioTower,
   "tunnel-log": FileText,
   disk: HardDrive,

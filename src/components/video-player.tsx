@@ -521,6 +521,15 @@ export function VideoPlayer({
     const onError = () => {
       setLoading(false);
       setMessage("Não foi possível carregar o vídeo. Verifique a conexão e tente novamente.");
+      // O player só sabe que o byte stream falhou; buscamos a mensagem real da API
+      // (ex.: Drive desconectado) para orientar o usuário em vez de um erro genérico.
+      void fetch(`/api/stream/${lesson.id}`, { headers: { Range: "bytes=0-0" }, cache: "no-store" })
+        .then(async (response) => {
+          if (response.ok) return;
+          const payload = (await response.json().catch(() => null)) as { error?: unknown } | null;
+          if (typeof payload?.error === "string" && payload.error.trim()) setMessage(payload.error);
+        })
+        .catch(() => undefined);
     };
     const onEnterPip = () => setPictureInPicture(true);
     const onLeavePip = () => setPictureInPicture(false);
