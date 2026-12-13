@@ -90,7 +90,12 @@ export function AdminIntegrations({ subjects, topics, jobs, notice }: { subjects
     ]);
     if (tg) setTelegram({ ...tg.status, apiIdConfigured: tg.config.apiIdConfigured, apiHashConfigured: tg.config.apiHashConfigured });
     if (dr) { setDrive(dr.status); setDriveFiles(dr.files); }
-    if (dcfg) setDriveConfig(dcfg.config);
+    if (dcfg) {
+      setDriveConfig(dcfg.config);
+      // O formulário não pode começar vazio: salvar credenciais sem o ID da
+      // pasta apagaria a pasta do Drive usada nas importações.
+      if (dcfg.config.folderId) setFolderId((current) => current || dcfg.config.folderId || "");
+    }
     if (qrStatus) setQr(qrStatus.qr);
   }
 
