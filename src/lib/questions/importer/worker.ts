@@ -10,6 +10,7 @@ import { fileSourceHash, questionSourceHash } from "../hash";
 import { detectExamMetadata } from "../metadata";
 import { extractExamPdf } from "../pdf";
 import { readQuestionFile, saveQuestionFile } from "../storage";
+import { withTimeout } from "../timeout";
 import type { ExtractedAsset, QuestionAlternative } from "../types";
 
 const globalForQuestions = globalThis as unknown as {
@@ -140,7 +141,18 @@ async function processQuestionImport(jobId: string) {
   try {
     const source = await readQuestionFile(job.sourceStorageKey);
     const gabaritoBuffer = job.gabaritoStorageKey ? await readQuestionFile(job.gabaritoStorageKey) : null;
-    const extracted = await extractExamPdf(source, { gabaritoBuffer });
+    const extracted = await withTimeout(
+      extractExamPdf(source, {
+        gabaritoBuffer,
+        onProgress: (page, total) => {
+          void prisma.questionImportJob
+            .update({ where: { id: jobId }, data: { currentItem: `Lendo página ${page} de ${total}` } })
+            .catch(() => undefined);
+        },
+      }),
+      Number(process.env.QUESTION_EXTRACT_TIMEOUT_MS ?? 600_000),
+      "Extração do PDF",
+    );
     if (!extracted.questions.length) {
       throw new Error("Nenhuma questão foi identificada no PDF. O arquivo pode estar protegido, escaneado sem OCR disponível ou fora do formato esperado.");
     }
@@ -348,7 +360,24 @@ export async function cancelQuestionImport(jobId: string) {
   const job = await prisma.questionImportJob.findUnique({ where: { id: jobId } });
   if (!job) throw new ApiError(404, "Importação não encontrada.");
   if (["completed", "failed", "cancelled"].includes(job.status)) throw new ApiError(400, "Esta importação já foi finalizada.");
-  await prisma.questionImportJob.update({ where: { id: jobId }, data: { cancelRequested: true } });
+  // Marca na hora: se o processamento estiver travado (PDF problemático), a
+  // simples flag deixaria a fila "rodando" para sempre. O worker também
+  // consulta cancelRequested nos checkpoints e para de escrever.
+  await prisma.$transaction([
+    prisma.questionImportItem.updateMany({
+      where: { jobId, status: "pending" },
+      data: { status: "cancelled" },
+    }),
+    prisma.questionImportJob.update({
+      where: { id: jobId },
+      data: {
+        cancelRequested: true,
+        status: "cancelled",
+        phase: "done",
+        currentItem: null,
+      },
+    }),
+  ]);
   return { ok: true };
 }
 

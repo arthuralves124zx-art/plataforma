@@ -3,6 +3,7 @@ import type { ExtractedAsset, ExtractedExam, ExtractedQuestion, PdfLine } from "
 import { parseAnswerKey } from "./gabarito";
 import { linesFromTextItems, parseQuestionLines } from "./parse";
 import { createOcrSession, type OcrSession } from "./ocr";
+import { withTimeout } from "./timeout";
 
 type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
 type Matrix = [number, number, number, number, number, number];
@@ -160,6 +161,10 @@ function linesFromOcrText(text: string, page: number): PdfLine[] {
 
 export type ExtractOptions = {
   gabaritoBuffer?: Buffer | null;
+  /** Progresso por página para a fila mostrar onde está (PDFs digitalizados demoram). */
+  onProgress?: (page: number, total: number) => void;
+  /** Limite por página: uma página que trava não pode travar a importação inteira. */
+  pageTimeoutMs?: number;
 };
 
 type PdfDocument = {
@@ -222,6 +227,8 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
   const pdfjs = (await import("pdfjs-dist/legacy/build/pdf.mjs")) as PdfJs;
   const doc = await readDocument(pdfjs, buffer);
   const pageCount = doc.numPages;
+  const pageTimeoutMs = options.pageTimeoutMs ?? Number(process.env.QUESTION_PDF_PAGE_TIMEOUT_MS ?? 45_000);
+  const ocrTimeoutMs = Number(process.env.QUESTION_OCR_TIMEOUT_MS ?? 120_000);
   const lines: PdfLine[] = [];
   const imagesByPage = new Map<number, PositionedImage[]>();
   const ocrPages = new Set<number>();
@@ -230,12 +237,15 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
 
   try {
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-      const page = await doc.getPage(pageNumber);
-      const content = await page.getTextContent();
+      options.onProgress?.(pageNumber, pageCount);
+      const page = await withTimeout(doc.getPage(pageNumber), pageTimeoutMs, `Leitura da página ${pageNumber}`);
+      const content = (await withTimeout(page.getTextContent(), pageTimeoutMs, `Texto da página ${pageNumber}`)) as {
+        items: Array<{ str?: string }>;
+      };
       let pageLines = linesFromTextItems(content.items, pageNumber);
       let pageImages: PositionedImage[] = [];
       try {
-        pageImages = await extractPageImages(page, pdfjs);
+        pageImages = await withTimeout(extractPageImages(page, pdfjs), pageTimeoutMs, `Imagens da página ${pageNumber}`);
       } catch {
         pageImages = [];
       }
@@ -243,7 +253,7 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
 
       const textLength = pageLines.reduce((total, line) => total + line.text.length, 0);
       if (textLength < 80 && pageImages.length) {
-        if (ocrSession === undefined) ocrSession = await createOcrSession();
+        if (ocrSession === undefined) ocrSession = await withTimeout(createOcrSession(), ocrTimeoutMs, "Inicialização do OCR");
         if (ocrSession) {
           const largest = pageImages
             .slice()
@@ -251,8 +261,12 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
             .slice(0, 2);
           const chunks: string[] = [];
           for (const image of largest) {
-            const result = await ocrSession.recognize(image.data);
-            if (result?.text) chunks.push(result.text);
+            try {
+              const result = await withTimeout(ocrSession.recognize(image.data), ocrTimeoutMs, `OCR da página ${pageNumber}`);
+              if (result?.text) chunks.push(result.text);
+            } catch {
+              // Página ilegível/travada: segue para as próximas em vez de abortar tudo.
+            }
           }
           if (chunks.length) {
             ocrPages.add(pageNumber);
