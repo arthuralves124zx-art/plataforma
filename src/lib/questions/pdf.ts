@@ -1,5 +1,4 @@
 import { PNG } from "pngjs";
-import { createCanvas, Image as CanvasImage } from "canvas";
 import type { ExtractedAsset, ExtractedExam, ExtractedQuestion, PdfLine } from "./types";
 import { parseAnswerKey } from "./gabarito";
 import { linesFromTextItems, parseQuestionLines } from "./parse";
@@ -18,21 +17,28 @@ const RENDER_SCALE = 1.5;
 const MIN_CROP_HEIGHT_PX = 20;
 const MAX_BAND_HEIGHT_PDF = 500;
 
-let canvasShimReady = false;
+let canvasAvailable = false;
 
-/** pdf.js em Node pinta imagens via `createImageBitmap` (inexistente aqui) e
- *  falha em páginas com imagens embutidas. Como imagens embutidas já são
- *  extraídas pelo operador-lista, só renderizamos páginas vetoriais (sem
- *  imagem embutida). O shim de `Image` evita avisos do pdf.js no canvas. */
-function ensureCanvasShim(): void {
-  if (canvasShimReady) return;
-  canvasShimReady = true;
+/** Tenta carregar o módulo `canvas` (node-canvas) para renderização vetorial
+ *  de páginas PDF no Node.js. No S9/Termux o addon nativo não está
+ *  disponível (não há gcc/make para compilar), então esta função retorna
+ *  false e páginas vetoriais não são renderizadas — a questão fica marcada
+ *  para revisão administrativa em vez de derrubar o servidor. */
+function ensureCanvasAvailable(): boolean {
+  if (canvasAvailable !== undefined) return canvasAvailable;
   try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const canvasModuleName = "canvas";
+    const canvasModule = require(canvasModuleName);
+    const createCanvas = canvasModule.createCanvas;
+    const CanvasImage = canvasModule.Image;
     (globalThis as { Image?: unknown; HTMLImageElement?: unknown }).Image = CanvasImage;
     (globalThis as { Image?: unknown; HTMLImageElement?: unknown }).HTMLImageElement = CanvasImage;
+    canvasAvailable = true;
   } catch {
-    // sem shim: render vetorial ainda funciona; apenas evita warnings.
+    canvasAvailable = false;
   }
+  return canvasAvailable;
 }
 
 function multiply(left: Matrix, right: Matrix): Matrix {
@@ -193,7 +199,10 @@ async function renderPageRegion(
   yTopPdf: number,
   yBottomPdf: number,
 ): Promise<{ data: Buffer; width: number; height: number } | null> {
-  ensureCanvasShim();
+  if (!ensureCanvasAvailable()) return null;
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const canvasModuleName = "canvas";
+  const { createCanvas } = require(canvasModuleName);
   let canvas: any = null;
   try {
     const viewport = page.getViewport({ scale: RENDER_SCALE });
