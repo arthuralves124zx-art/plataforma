@@ -25,6 +25,10 @@ export const questionUpdateSchema = z.object({
   reviewReason: z.string().trim().max(1000).nullable().optional(),
 });
 
+export const batchApproveSchema = z.object({
+  questionIds: z.array(z.string().min(1)).min(1, "Informe ao menos uma questão.").max(200),
+});
+
 export const answerSchema = z.object({
   selectedOption: z.string().trim().toUpperCase().regex(/^[A-E]$/, "Escolha uma alternativa de A a E."),
 });

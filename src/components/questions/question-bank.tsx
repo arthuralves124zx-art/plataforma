@@ -13,12 +13,16 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  CheckSquare,
+  XSquare,
+  Square,
 } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Input, Select } from "@/components/ui";
 import { MathText } from "@/components/study-material/math-text";
 import { apiFetch } from "@/lib/client/api";
 import type { QuestionListResponse, StudentQuestion, TaxonomyResponse } from "./types";
 import { QuestionBankTabs } from "./question-bank-tabs";
+import { useQuestionSelection } from "@/lib/questions/selection-hook";
 
 type Mode = "all" | "favorites" | "wrong";
 
@@ -107,6 +111,10 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [urlReady, setUrlReady] = useState(false);
+
+  const { selectedIds, hasSelection, isSelecting, mode: selectMode, selectQuestion, deselectAll, toggleMode } = useQuestionSelection({
+    mode: "none",
+  });
 
   // Lê os filtros da URL somente após montar, evitando divergência de hidratação.
   useEffect(() => {
@@ -237,6 +245,25 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
         <p className="eyebrow mb-3">Estudar</p>
         <h1 className="font-display text-3xl font-extrabold tracking-tight sm:text-4xl">{titles[mode].title}</h1>
         <p className="mt-3 max-w-2xl text-sm text-ink-muted">{titles[mode].description}</p>
+
+        {/* Toolbar de seleção múltipla */}
+        {isSelecting && (
+          <div className="flex items-center gap-2 mt-3">
+            <Button size="sm" onClick={() => toggleMode(undefined)}>
+              <CheckSquare className="h-3.5 w-3.5 mr-1" /> Selecionados: {selectedIds.size}
+            </Button>
+            <Button size="sm" onClick={() => toggleMode(undefined)}>
+              <XSquare className="h-3.5 w-3.5 mr-1" /> Cancelar
+            </Button>
+          </div>
+        )}
+
+        {/* Botão "Selecionar" para entrar no modo de seleção */}
+        {!isSelecting && (
+          <Button size="sm" onClick={() => toggleMode("multiple")} className="flex items-center gap-1">
+            <CheckSquare className="h-3.5 w-3.5" /> Selecionar
+          </Button>
+        )}
       </header>
 
       <QuestionBankTabs />
@@ -426,6 +453,17 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
                   )
                 ) : (
                   <Badge tone="neutral">Não resolvida</Badge>
+                )}
+                {/* Checkbox de seleção múltipla */}
+                {isSelecting && (
+                  <button
+                    type="button"
+                    onClick={() => selectQuestion(question.id)}
+                    className="absolute right-2 top-2 rounded bg-surface/50 hover:bg-surface/80 p-1.5 transition text-ink-faint flex items-center justify-center h-7 w-7"
+                    aria-label={selectedIds.has(question.id) ? "Deselecionar questão" : "Selecionar questão"}
+                  >
+                    {selectedIds.has(question.id) ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
+                  </button>
                 )}
               </div>
 

@@ -14,11 +14,15 @@ import {
   Search,
   Trash2,
   X,
+  CheckSquare,
+  Square,
+  XSquare,
 } from "lucide-react";
 import { Alert, Badge, Button, Card, EmptyState, Input, ProgressBar, Select, Textarea } from "@/components/ui";
 import { MathText } from "@/components/study-material/math-text";
 import { apiFetch, getCookie } from "@/lib/client/api";
 import type { AdminJob, AdminJobDetail, AdminQuestion, TaxonomyResponse } from "./types";
+import { useQuestionSelection } from "@/lib/questions/selection-hook";
 
 type Tab = "import" | "jobs" | "questions" | "duplicates";
 
@@ -426,12 +430,19 @@ export function AdminQuestionBank() {
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobDetail, setJobDetail] = useState<AdminJobDetail | null>(null);
 
+  const [duplicates, setDuplicates] = useState<Array<{ id: string; number: number | null; createdAt: string; job: { id: string; fileName: string }; question: { id: string; statement: string; status: string } | null }>>([]);
+
   const [questions, setQuestions] = useState<AdminQuestion[]>([]);
   const [questionsLoading, setQuestionsLoading] = useState(false);
   const [questionsTotal, setQuestionsTotal] = useState(0);
   const [filters, setFilters] = useState<QuestionFilters>({ q: "", status: "", needsReview: false, page: 1 });
 
-  const [duplicates, setDuplicates] = useState<Array<{ id: string; number: number | null; createdAt: string; job: { id: string; fileName: string }; question: { id: string; statement: string; status: string } | null }>>([]);
+  const { selectedIds, hasSelection, isSelecting, mode: selectMode, selectQuestion, deselectAll, toggleMode, selectAll, setPageIds } = useQuestionSelection({
+    mode: "none",
+  });
+
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchApproved, setBatchApproved] = useState<number>(0);
   const [editorId, setEditorId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -460,12 +471,14 @@ export function AdminQuestionBank() {
       const response = await apiFetch<{ total: number; questions: AdminQuestion[] }>(`/api/admin/questoes?${params.toString()}`);
       setQuestions(response.questions);
       setQuestionsTotal(response.total);
+      // Atualiza os IDs da página, para que "Selecionar tudo" funcione entre páginas.
+      setPageIds(response.questions.map((question) => question.id));
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Falha ao carregar questões.");
     } finally {
       setQuestionsLoading(false);
     }
-  }, [filters]);
+  }, [filters, setPageIds]);
 
   useEffect(() => {
     if (tab === "jobs" || tab === "import") void loadJobs();
@@ -529,6 +542,36 @@ export function AdminQuestionBank() {
       await loadJobs();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Falha ao repetir.");
+    }
+  };
+
+  const batchApprove = async () => {
+    if (!hasSelection) return;
+    setBatchLoading(true);
+    setError(null);
+    try {
+      const response = await apiFetch<{ approvedCount: number; skipped: Array<{ id: string; reason: string }>; notFound: string[] }>(
+        "/api/admin/questoes/batch-approve",
+        {
+          method: "POST",
+          body: JSON.stringify({ questionIds: Array.from(selectedIds) }),
+        },
+      );
+      setBatchApproved(response.approvedCount);
+      if (response.skipped.length) {
+        const motivos = response.skipped.map((item) => `${item.id}: ${item.reason}`).join("; ");
+        setError(`Aprovadas ${response.approvedCount}. Puladas: ${motivos}`);
+      } else if (response.notFound.length) {
+        setError(`Aprovadas ${response.approvedCount}. Não encontradas: ${response.notFound.join(", ")}.`);
+      } else {
+        setMessage(`Aprovadas ${response.approvedCount} questão(s) com sucesso.`);
+      }
+      await loadQuestions();
+      toggleMode(undefined);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Falha ao aprovar seleção.");
+    } finally {
+      setBatchLoading(false);
     }
   };
 
@@ -732,12 +775,48 @@ export function AdminQuestionBank() {
             </div>
           </Card>
 
+          {/* Toolbar de seleção múltipla */}
+          {isSelecting && (
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <Button size="sm" onClick={() => toggleMode(undefined)}>
+                <CheckSquare className="h-3.5 w-3.5 mr-1" /> Selecionados: {selectedIds.size}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void batchApprove()}
+                disabled={batchLoading}
+                className="flex items-center gap-1 border-brand-500 bg-brand-500 text-ink"
+              >
+                <Check className="h-3.5 w-3.5" /> Aprovar selecionadas ({selectedIds.size})
+              </Button>
+              <Button size="sm" onClick={() => toggleMode(undefined)}>
+                <XSquare className="h-3.5 w-3.5 mr-1" /> Cancelar
+              </Button>
+            </div>
+          )}
+
+          {/* Botão "Selecionar" para entrar no modo de seleção */}
+          {!isSelecting && (
+            <div className="flex items-center gap-1">
+              <Button size="sm" onClick={() => toggleMode("multiple")} className="flex items-center gap-1">
+                <CheckSquare className="h-3.5 w-3.5" /> Selecionar
+              </Button>
+              <Button size="sm" onClick={() => selectAll()} disabled={questions.length === 0} title="Selecionar todas da página">
+                <Select className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          )}
+
           {questionsLoading ? (
             <div className="card h-24 animate-pulse bg-white/[0.03]" />
           ) : questions.length ? (
             <div className="space-y-3">
               {questions.map((question) => (
-                <Card key={question.id} className="p-4 sm:p-5">
+                <Card
+                  key={question.id}
+                  className="p-4 sm:p-5"
+                  style={{ borderLeft: hasSelection && selectedIds.has(question.id) ? "4px solid var(--brand)" : "none" }}
+                >
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={statusTone(question.status)}>{statusLabel(question.status)}</Badge>
                     {question.institution && <Badge tone="neutral">{question.institution.name}</Badge>}
@@ -745,6 +824,17 @@ export function AdminQuestionBank() {
                     {question.subject && <Badge tone="aqua">{question.subject.name}</Badge>}
                     {question.topic && <Badge tone="neutral">{question.topic.name}</Badge>}
                     {question.needsReview && <Badge tone="amber"><AlertTriangle className="h-3 w-3" /> Revisar</Badge>}
+                    {/* Checkbox de seleção múltipla no admin */}
+                    {isSelecting && (
+                      <button
+                        type="button"
+                        onClick={() => selectQuestion(question.id)}
+                        className="absolute right-2 top-2 rounded bg-surface/50 hover:bg-surface/80 p-1.5 transition text-ink-faint flex items-center justify-center h-7 w-7"
+                        aria-label={selectedIds.has(question.id) ? "Deselecionar questão" : "Selecionar questão"}
+                      >
+                        {selectedIds.has(question.id) ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
+                      </button>
+                    )}
                   </div>
                   <div className="mt-3 line-clamp-3 text-sm leading-relaxed text-ink"><MathText text={question.statement} /></div>
                   <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-ink-faint">
