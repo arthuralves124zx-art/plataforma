@@ -442,6 +442,18 @@ export function QuestionBank({ mode = "all" }: { mode?: Mode }) {
                 <div className="line-clamp-4 text-sm leading-relaxed text-ink">
                   <MathText text={question.statement} />
                 </div>
+                {question.assets
+                  .filter((asset) => asset.mimeType?.startsWith("image/"))
+                  .map((asset) => (
+                    <img
+                      key={asset.id}
+                      src={`/api/questoes/assets/${asset.id}`}
+                      alt={asset.caption ?? "Imagem da questão"}
+                      className="mt-2 max-h-[170px] w-auto max-w-full rounded-lg border border-surface-border bg-white/5 object-contain"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ))}
                 <div className="mt-4 flex items-center gap-3 text-xs text-ink-faint">
                   <span>Questão {question.originalNumber ?? "—"}</span>
                   {question.exam?.name && <span>· {question.exam.name}</span>}

@@ -1,4 +1,5 @@
 import { PNG } from "pngjs";
+import { createCanvas, Image as CanvasImage } from "canvas";
 import type { ExtractedAsset, ExtractedExam, ExtractedQuestion, PdfLine } from "./types";
 import { parseAnswerKey } from "./gabarito";
 import { linesFromTextItems, parseQuestionLines } from "./parse";
@@ -13,6 +14,26 @@ type PositionedImage = { data: Buffer; width: number; height: number; y: number 
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 const MIN_IMAGE_SIDE = 60;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const RENDER_SCALE = 1.5;
+const MIN_CROP_HEIGHT_PX = 20;
+const MAX_BAND_HEIGHT_PDF = 500;
+
+let canvasShimReady = false;
+
+/** pdf.js em Node pinta imagens via `createImageBitmap` (inexistente aqui) e
+ *  falha em páginas com imagens embutidas. Como imagens embutidas já são
+ *  extraídas pelo operador-lista, só renderizamos páginas vetoriais (sem
+ *  imagem embutida). O shim de `Image` evita avisos do pdf.js no canvas. */
+function ensureCanvasShim(): void {
+  if (canvasShimReady) return;
+  canvasShimReady = true;
+  try {
+    (globalThis as { Image?: unknown; HTMLImageElement?: unknown }).Image = CanvasImage;
+    (globalThis as { Image?: unknown; HTMLImageElement?: unknown }).HTMLImageElement = CanvasImage;
+  } catch {
+    // sem shim: render vetorial ainda funciona; apenas evita warnings.
+  }
+}
 
 function multiply(left: Matrix, right: Matrix): Matrix {
   return [
@@ -92,18 +113,23 @@ async function waitForObject(page: { objs: { get: (id: string, callback?: (value
   });
 }
 
-/** Extrai imagens incorporadas preservando o bitmap original (nunca descreve). */
-async function extractPageImages(page: any, pdfjs: PdfJs): Promise<PositionedImage[]> {
+/** Extrai imagens incorporadas preservando o bitmap original (nunca descreve).
+ *  Retorna também se há operações de pintura vetorial na página. */
+async function extractPageImages(page: any, pdfjs: PdfJs): Promise<{
+  images: PositionedImage[];
+  hasVector: boolean;
+}> {
   const images: PositionedImage[] = [];
   let operations: any;
   try {
     operations = await page.getOperatorList();
   } catch {
-    return images;
+    return { images, hasVector: false };
   }
 
   let matrix: Matrix = [...IDENTITY] as Matrix;
   const stack: Matrix[] = [];
+  let hasVector = false;
 
   for (let index = 0; index < operations.fnArray.length; index += 1) {
     const fn = operations.fnArray[index];
@@ -122,6 +148,8 @@ async function extractPageImages(page: any, pdfjs: PdfJs): Promise<PositionedIma
       continue;
     }
 
+    if (!hasVector && pageHasVectorGraphicsOp(fn)) hasVector = true;
+
     let image: PdfImage | null = null;
     if (fn === pdfjs.OPS.paintImageXObject && typeof args[0] === "string") {
       image = await waitForObject(page, args[0]);
@@ -138,7 +166,56 @@ async function extractPageImages(page: any, pdfjs: PdfJs): Promise<PositionedIma
     images.push({ data, width, height, y: matrix[5] });
   }
 
-  return images;
+  return { images, hasVector };
+}
+
+function pageHasVectorGraphicsOp(fn: number): boolean {
+  const VECTOR_OPS = new Set([
+    /* path construction */ 13, 14, 15, 16, 17, 18, 19, /* rectangle */
+    /* paint */ 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+    /* shading / form */ 62, 66, 91,
+  ]);
+  return VECTOR_OPS.has(fn);
+}
+
+/**
+ * Renderiza uma página do PDF em canvas (via pdf.js + node-canvas) e recorta a
+ * faixa vertical [yTopPdf, yBottomPdf] do enunciado. Somente páginas vetoriais
+ * (sem imagem embutida) devem ser passadas aqui: páginas com imagem embutida
+ * fazem o render do pdf.js lançar em Node, e essas imagens já são extraídas
+ * pelo operador-lista acima.
+ * pdf.js usa origem inferior-esquerda (y da base para cima); o canvas usa
+ * origem superior-esquerda, então inverte o eixo Y ao recortar.
+ */
+async function renderPageRegion(
+  page: any,
+  pdfjs: PdfJs,
+  yTopPdf: number,
+  yBottomPdf: number,
+): Promise<{ data: Buffer; width: number; height: number } | null> {
+  ensureCanvasShim();
+  let canvas: any = null;
+  try {
+    const viewport = page.getViewport({ scale: RENDER_SCALE });
+    canvas = createCanvas(viewport.width, viewport.height);
+    const ctx = canvas.getContext("2d");
+    await page.render({ canvasContext: ctx, viewport }).promise;
+
+    const pageHeight = viewport.height / RENDER_SCALE;
+    const cTop = Math.round(Math.max(0, pageHeight - yBottomPdf) * RENDER_SCALE);
+    const cBottom = Math.round(Math.min(pageHeight, pageHeight - yTopPdf) * RENDER_SCALE);
+    const cropW = Math.round(viewport.width);
+    const cropH = Math.max(1, cBottom - cTop);
+    if (cropH <= 0) return null;
+
+    const crop = createCanvas(cropW, cropH);
+    const cctx = crop.getContext("2d");
+    cctx.drawImage(canvas, 0, cTop, cropW, cropH, 0, 0, cropW, cropH);
+    const data = crop.toBuffer("image/png");
+    return { data, width: cropW, height: cropH };
+  } catch {
+    return null;
+  }
 }
 
 function classifyImageKind(pageLines: PdfLine[], y: number): ExtractedAsset["kind"] {
@@ -232,8 +309,14 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
   const lines: PdfLine[] = [];
   const imagesByPage = new Map<number, PositionedImage[]>();
   const ocrPages = new Set<number>();
+  const vectorPages = new Set<number>();
+  // Páginas vetoriais são mantidas abertas (sem cleanup) para evitar o
+  // custo/erro de reobter a página depois do parse; liberadas no finally.
+  const vectorPageByNumber = new Map<number, any>();
   let ocrSession: OcrSession | null | undefined;
   let usedOcr = false;
+  let questions: ExtractedQuestion[] = [];
+  let gabarito: Map<number, string>;
 
   try {
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
@@ -245,7 +328,16 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
       let pageLines = linesFromTextItems(content.items, pageNumber);
       let pageImages: PositionedImage[] = [];
       try {
-        pageImages = await withTimeout(extractPageImages(page, pdfjs), pageTimeoutMs, `Imagens da página ${pageNumber}`);
+        const result = await withTimeout(
+          extractPageImages(page, pdfjs),
+          pageTimeoutMs,
+          `Imagens da página ${pageNumber}`,
+        );
+        pageImages = result.images;
+        if (!pageImages.length && result.hasVector) {
+          vectorPages.add(pageNumber);
+          vectorPageByNumber.set(pageNumber, page);
+        }
       } catch {
         pageImages = [];
       }
@@ -285,49 +377,113 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
       }
 
       lines.push(...pageLines);
-      page.cleanup();
+      if (!vectorPageByNumber.has(pageNumber)) {
+        try {
+          page.cleanup();
+        } catch {
+          // página já liberada; ignora.
+        }
+      }
     }
+    const parsed = parseQuestionLines(lines);
+    questions = parsed.questions;
+    gabarito = parsed.gabarito;
+
+    // Associa cada imagem à questão mais próxima na mesma página.
+    for (const [pageNumber, images] of imagesByPage) {
+      if (!images.length) continue;
+      const candidates = questions.filter((question) => question.sourcePage === pageNumber);
+      const fallback =
+        candidates.length === 0
+          ? questions.find((question) => (question.sourcePage ?? Number.MAX_SAFE_INTEGER) >= pageNumber) ??
+            questions[questions.length - 1]
+          : null;
+
+      for (const image of images) {
+        const pool = candidates.length ? candidates : fallback ? [fallback] : [];
+        if (!pool.length) continue;
+        let target = pool[0]!;
+        let best = Number.POSITIVE_INFINITY;
+        for (const question of pool) {
+          const distance = Math.abs((question.sourceY ?? 0) - image.y);
+          if (distance < best) {
+            best = distance;
+            target = question;
+          }
+        }
+        const pageText = lines.filter((line) => line.page === pageNumber);
+        target.assets.push({
+          kind: classifyImageKind(pageText, image.y),
+          data: image.data,
+          mimeType: "image/png",
+          page: pageNumber,
+          position: target.assets.length,
+          width: image.width,
+          height: image.height,
+        });
+      }
+    }
+
+    // Páginas vetoriais sem imagem embutida: renderizar a página e recortar a
+    // faixa de cada questão para preservar gráficos/diagramas desenhados por vetor.
+    // No espaço de coordenadas do PDF o eixo Y sobe da base para o topo, então o
+    // conteúdo abaixo do início da questão tem Y menor. A faixa vai de Y alta
+    // (início da questão) até Y baixa (próxima questão ou limite da página).
+    if (vectorPages.size) {
+      for (const pageNumber of vectorPages) {
+        const candidates = questions.filter((question) => question.sourcePage === pageNumber);
+        if (!candidates.length) continue;
+        const ordered = [...candidates].sort((a, b) => (a.sourceY ?? 0) - (b.sourceY ?? 0));
+        const pageText = lines.filter((line) => line.page === pageNumber);
+        for (let i = 0; i < ordered.length; i += 1) {
+          const question = ordered[i]!;
+          const yHigh = question.sourceY ?? 0;
+          const yLow =
+            i + 1 < ordered.length
+              ? Math.min(yHigh - MIN_CROP_HEIGHT_PX, ordered[i + 1]!.sourceY ?? 0)
+              : Math.max(0, yHigh - MAX_BAND_HEIGHT_PDF);
+          if (yHigh - yLow < MIN_CROP_HEIGHT_PX) continue;
+
+          const page = vectorPageByNumber.get(pageNumber);
+          if (!page) {
+            question.issues.push(`Não foi possível recuperar a página ${pageNumber} para extrair o elemento visual da questão.`);
+            continue;
+          }
+          const rendered = await withTimeout(
+            renderPageRegion(page, pdfjs, yLow, yHigh),
+            pageTimeoutMs,
+            `Render página ${pageNumber}`,
+          );
+          if (!rendered) {
+            question.issues.push(`Falha ao extrair o elemento visual da página ${pageNumber}; revise a questão.`);
+            continue;
+          }
+          question.assets.push({
+            kind: classifyImageKind(pageText, yHigh),
+            data: rendered.data,
+            mimeType: "image/png",
+            page: pageNumber,
+            position: question.assets.length,
+            width: rendered.width,
+            height: rendered.height,
+          });
+        }
+      }
+    }
+
+    // Libera as páginas vetoriais mantidas abertas para a renderização.
+    for (const vp of vectorPageByNumber.values()) {
+      try {
+        vp.cleanup();
+      } catch {
+        // já liberada.
+      }
+    }
+    vectorPageByNumber.clear();
+
   } finally {
     await doc.destroy().catch(() => undefined);
     await ocrSession?.close().catch(() => undefined);
-  }
-
-  const parsed = parseQuestionLines(lines);
-  const questions = parsed.questions;
-
-  // Associa cada imagem à questão mais próxima na mesma página.
-  for (const [pageNumber, images] of imagesByPage) {
-    if (!images.length) continue;
-    const candidates = questions.filter((question) => question.sourcePage === pageNumber);
-    const fallback =
-      candidates.length === 0
-        ? questions.find((question) => (question.sourcePage ?? Number.MAX_SAFE_INTEGER) >= pageNumber) ??
-          questions[questions.length - 1]
-        : null;
-
-    for (const image of images) {
-      const pool = candidates.length ? candidates : fallback ? [fallback] : [];
-      if (!pool.length) continue;
-      let target = pool[0]!;
-      let best = Number.POSITIVE_INFINITY;
-      for (const question of pool) {
-        const distance = Math.abs((question.sourceY ?? 0) - image.y);
-        if (distance < best) {
-          best = distance;
-          target = question;
-        }
-      }
-      const pageText = lines.filter((line) => line.page === pageNumber);
-      target.assets.push({
-        kind: classifyImageKind(pageText, image.y),
-        data: image.data,
-        mimeType: "image/png",
-        page: pageNumber,
-        position: target.assets.length,
-        width: image.width,
-        height: image.height,
-      });
-    }
   }
 
   if (ocrPages.size) {
@@ -357,7 +513,6 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
     }
   }
 
-  let gabarito = parsed.gabarito;
   if (options.gabaritoBuffer) {
     const separate = await readAnswerKeyBuffer(pdfjs, options.gabaritoBuffer);
     if (separate.size) gabarito = separate;

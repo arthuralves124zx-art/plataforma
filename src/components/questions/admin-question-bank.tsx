@@ -371,6 +371,22 @@ function QuestionEditor({
               <div className="rounded-xl border border-surface-border bg-white/[0.02] p-4">
                 <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-ink-faint">Prévia</p>
                 <div className="text-sm leading-relaxed text-ink"><MathText text={form.statement} /></div>
+                {question?.assets
+                  .filter((asset) => asset.mimeType?.startsWith("image/"))
+                  .map((asset) => (
+                    <figure key={asset.id} className="mt-3 space-y-1">
+                      <img
+                        src={`/api/questoes/assets/${asset.id}`}
+                        alt={asset.caption ?? "Imagem da questão"}
+                        className="max-h-[260px] w-auto max-w-full rounded-lg border border-surface-border bg-white/5 object-contain"
+                        loading="lazy"
+                        decoding="async"
+                      />
+                      <figcaption className="text-center text-[10px] text-ink-faint">
+                        {asset.caption ?? "Imagem da questão"}
+                      </figcaption>
+                    </figure>
+                  ))}
               </div>
             )}
 

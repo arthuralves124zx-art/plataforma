@@ -48,6 +48,7 @@ export type StudentQuestion = {
   topic: { id: string; name: string; parentId: string | null } | null;
   institution: { id: string; name: string } | null;
   exam: { id: string; name: string; year: number | null } | null;
+  assets: QuestionAsset[];
   _count: { assets: number };
   progress: QuestionProgress | null;
   favorited: boolean;

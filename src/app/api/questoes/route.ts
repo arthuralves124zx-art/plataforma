@@ -28,6 +28,7 @@ function questionListSelect(userId: string) {
     topic: { select: { id: true, name: true, parentId: true } },
     institution: { select: { id: true, name: true } },
     exam: { select: { id: true, name: true, year: true } },
+    assets: { orderBy: { position: "asc" } },
     _count: { select: { assets: true } },
     progress: { where: { userId }, select: { correct: true, attemptCount: true, lastAt: true } },
     favorites: { where: { userId }, select: { id: true } },
