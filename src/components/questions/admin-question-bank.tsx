@@ -625,10 +625,31 @@ export function AdminQuestionBank() {
 
                   <div className="mt-4">
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-                      <span>{job.currentItem || "Aguardando…"}</span>
-                      <span>{job.processed}/{job.total || "?"} · {job.duplicates} duplicada(s) · {job.failed} falha(s)</span>
+                      <span>
+                        {job.status === "failed"
+                          ? "Falhou"
+                          : job.status === "cancelled"
+                            ? "Cancelada"
+                            : job.status === "completed"
+                              ? "Concluída"
+                              : job.currentItem || (job.status === "queued" ? "Aguardando início…" : "Processando…")}
+                      </span>
+                      <span>
+                        {job.total > 0 ? `${job.processed}/${job.total}` : job.status === "running" ? "contando questões…" : "sem total"}
+                        {" · "}{job.duplicates} duplicada(s) · {job.failed} falha(s)
+                      </span>
                     </div>
-                    <ProgressBar value={progress} tone={job.status === "failed" ? "brand" : job.status === "completed" ? "green" : "brand"} />
+                    <ProgressBar
+                      value={job.total > 0 ? progress : job.status === "completed" ? 100 : job.status === "failed" || job.status === "cancelled" ? 100 : 0}
+                      tone={job.status === "failed" || job.status === "cancelled" ? "brand" : job.status === "completed" ? "green" : "brand"}
+                    />
+                    <p className="mt-1.5 text-[10px] text-ink-faint">
+                      {job.status === "queued" && "Na fila. O processamento começa em segundo plano."}
+                      {job.status === "running" && "Em andamento. Você pode sair desta tela; a fila continua."}
+                      {job.status === "completed" && "Importação concluída. Revise as questões antes de publicar."}
+                      {job.status === "failed" && "A importação parou. Veja o motivo abaixo e use Repetir após corrigir o arquivo."}
+                      {job.status === "cancelled" && "Importação cancelada. Use Repetir para tentar de novo."}
+                    </p>
                   </div>
                   {job.error && <p className="mt-3 rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-red-200">{job.error}</p>}
 

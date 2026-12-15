@@ -253,7 +253,15 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
 
       const textLength = pageLines.reduce((total, line) => total + line.text.length, 0);
       if (textLength < 80 && pageImages.length) {
-        if (ocrSession === undefined) ocrSession = await withTimeout(createOcrSession(), ocrTimeoutMs, "Inicialização do OCR");
+        if (ocrSession === undefined) {
+          try {
+            ocrSession = await withTimeout(createOcrSession(), ocrTimeoutMs, "Inicialização do OCR");
+          } catch {
+            // OCR indisponível/lento (ex.: traineddata ausente). Continua sem OCR:
+            // a questão entra para revisão em vez de travar toda a importação.
+            ocrSession = null;
+          }
+        }
         if (ocrSession) {
           const largest = pageImages
             .slice()
@@ -328,6 +336,24 @@ export async function extractExamPdf(buffer: Buffer, options: ExtractOptions = {
         question.ocrUsed = true;
         question.issues.push("Página digitalizada: texto obtido por OCR; revisar enunciado e alternativas");
       }
+    }
+  }
+
+  // Quando não há texto e o OCR não produziu resultado, marca para revisão
+  // (nunca inventa conteúdo). Isso evita "sucesso" vazio enganoso.
+  if (!questions.length && !usedOcr) {
+    const hasAnyImage = Array.from(imagesByPage.values()).some((v) => v.length > 0);
+    const textLength = lines.reduce((total, line) => total + line.text.length, 0);
+    if (hasAnyImage || textLength < 20) {
+      questions.push({
+        number: null,
+        statement:
+          "Não foi possível extrair o texto deste PDF automaticamente (arquivo digitalizado ou sem camada de texto). Revise e cadastre a questão manualmente, ou envie um PDF com texto selecionável.",
+        alternatives: [],
+        assets: [],
+        issues: ["PDF sem texto selecionável; OCR indisponível ou sem resultado legível", "Revisão manual obrigatória"],
+        ocrUsed: false,
+      });
     }
   }
 

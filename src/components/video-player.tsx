@@ -13,6 +13,7 @@ import { Badge, Button } from "./ui";
 import { LessonNotes } from "./lesson-notes";
 import { AiStudyAssistant } from "./ai-study-assistant";
 import { cn } from "@/lib/cn";
+import { clampBoostGain, DEFAULT_BOOST_GAIN, MAX_BOOST_GAIN, setAudioEnhancement } from "@/lib/audio-capture";
 
 type ProgressInfo = { positionSec: number; percent: number; completed: boolean } | null;
 
@@ -154,6 +155,8 @@ export function VideoPlayer({
   const [buffered, setBuffered] = useState(0);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
+  const [boost, setBoost] = useState(1); // 1.0 = normal, >1 = reforço (Web Audio)
+  const [boostError, setBoostError] = useState("");
   const [rate, setRate] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
   const [pictureInPicture, setPictureInPicture] = useState(false);
@@ -373,6 +376,24 @@ export function VideoPlayer({
     if (!video || !Number.isFinite(video.duration)) return;
     video.currentTime = Math.max(0, Math.min(video.duration - 0.1, video.currentTime + seconds));
     positionRef.current = video.currentTime;
+  }, []);
+
+  const applyBoost = useCallback(async (nextGain: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const gain = clampBoostGain(nextGain);
+    setBoost(gain);
+    setBoostError("");
+    if (gain <= 1.01) {
+      await setAudioEnhancement(video, { enabled: false }).catch(() => undefined);
+      return;
+    }
+    const result = await setAudioEnhancement(video, { enabled: true, gain }).catch(() => null);
+    if (!result) {
+      setBoost(1);
+      setBoostError("Reforço de áudio não suportado neste navegador/dispositivo.");
+      window.setTimeout(() => setBoostError(""), 4000);
+    }
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -723,6 +744,23 @@ export function VideoPlayer({
             <div className="group/vol flex items-center gap-2">
               <button onClick={() => setMuted((v) => !v)} className="grid h-10 w-10 place-items-center rounded-lg text-white/85 transition hover:bg-white/15 sm:h-9 sm:w-9" aria-label="Mudo">{volumeIcon}</button>
               <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => { const value = Number(e.target.value); setVolume(value); setMuted(value === 0); if (videoRef.current) { videoRef.current.volume = value; videoRef.current.muted = value === 0; } }} className="w-12 opacity-100 sm:w-20" aria-label="Volume" />
+              <div className="relative">
+                <button
+                  onClick={() => void applyBoost(boost > 1.01 ? 1 : DEFAULT_BOOST_GAIN)}
+                  className={cn("rounded-md px-2 py-1 text-[10px] font-semibold transition", boost > 1.01 ? "bg-amber-400/20 text-amber-200" : "text-white/70 hover:bg-white/10 hover:text-white")}
+                  aria-label={boost > 1.01 ? "Desligar reforço de áudio" : "Ligar reforço de áudio"}
+                  title="Reforço de voz (usa processamento no navegador; pode aumentar ruído)"
+                >
+                  {boost > 1.01 ? `VOZ ${Math.round(boost * 100)}%` : "VOZ"}
+                </button>
+                {boost > 1.01 && (
+                  <div className="absolute bottom-10 left-0 z-20 w-52 rounded-xl border border-white/10 bg-[#12141c]/95 p-3 text-[11px] text-white/80 shadow-2xl backdrop-blur">
+                    <p className="mb-2 font-semibold text-white">Reforço de voz</p>
+                    <input type="range" min={100} max={Math.round(MAX_BOOST_GAIN * 100)} step={25} value={Math.round(boost * 100)} onChange={(e) => void applyBoost(Number(e.target.value) / 100)} className="w-full" aria-label="Nível do reforço de voz" />
+                    <p className="mt-2 leading-relaxed text-white/50">Aumenta o ganho e comprime picos. Não remove barulho externo; use um volume confortável.</p>
+                  </div>
+                )}
+              </div>
             </div>
 
             <span className="ml-1 font-mono text-[11px] tabular-nums text-white/80 sm:text-xs">{formatTime(currentTime)} <span className="text-white/40">/ {formatTime(duration)}</span></span>

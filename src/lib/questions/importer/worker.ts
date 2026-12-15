@@ -321,6 +321,8 @@ async function processQuestionImport(jobId: string) {
 
     if (await isCancelled(jobId)) return finishCancelled(jobId);
 
+    const latest = await prisma.questionImportJob.findUnique({ where: { id: jobId }, select: { cancelRequested: true, status: true } });
+    if (latest?.cancelRequested || latest?.status === "cancelled") return finishCancelled(jobId);
     await prisma.questionImportJob.update({
       where: { id: jobId },
       data: {
@@ -344,6 +346,9 @@ async function processQuestionImport(jobId: string) {
     });
   } catch (error) {
     logger.error("Importação de prova falhou", error);
+    const latest = await prisma.questionImportJob.findUnique({ where: { id: jobId }, select: { status: true, cancelRequested: true } }).catch(() => null);
+    // Não sobrescreve um job que foi cancelado/repetido enquanto este worker rodava.
+    if (latest?.status === "cancelled" || latest?.cancelRequested || latest?.status === "queued") return;
     await prisma.questionImportJob.update({
       where: { id: jobId },
       data: {
@@ -387,13 +392,28 @@ export async function retryQuestionImport(jobId: string) {
   if (!["failed", "cancelled", "completed"].includes(job.status)) {
     throw new ApiError(400, "A importação ainda está em execução.");
   }
+  // Não reaproveita resultado anterior: remove itens/questões desta importação
+  // para evitar duplicar questões ao repetir.
+  const questionIds = (
+    await prisma.questionImportItem.findMany({
+      where: { jobId, questionId: { not: null } },
+      select: { questionId: true },
+    })
+  )
+    .map((item) => item.questionId)
+    .filter((id): id is string => Boolean(id));
+
   await prisma.$transaction([
     prisma.questionImportItem.deleteMany({ where: { jobId } }),
+    ...(questionIds.length
+      ? [prisma.question.deleteMany({ where: { id: { in: questionIds }, status: { in: ["draft", "review"] } } })]
+      : []),
     prisma.questionImportJob.update({
       where: { id: jobId },
       data: {
         status: "queued",
         phase: "upload",
+        total: 0,
         processed: 0,
         failed: 0,
         duplicates: 0,

@@ -1,4 +1,6 @@
 import { createWorker } from "tesseract.js";
+import path from "node:path";
+import fs from "node:fs";
 
 export type OcrResult = { text: string; confidence: number };
 
@@ -6,6 +8,15 @@ export type OcrSession = {
   recognize(buffer: Buffer): Promise<OcrResult | null>;
   close(): Promise<void>;
 };
+
+function localLangPath(language: string): string | undefined {
+  // Usa traineddata local quando disponível (evita download lento/instável).
+  const candidates = [
+    path.resolve(process.cwd(), `${language}.traineddata`),
+    path.resolve(process.cwd(), "tessdata", `${language}.traineddata`),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) ? path.dirname(candidates.find((p) => fs.existsSync(p))!) : undefined;
+}
 
 /**
  * OCR usado apenas em páginas sem texto (PDF digitalizado).
@@ -18,7 +29,11 @@ export async function createOcrSession(): Promise<OcrSession | null> {
   for (const language of ["por", "eng"]) {
     let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
     try {
-      worker = await createWorker(language, 1, { logger: () => undefined });
+      const langPath = localLangPath(language);
+      worker = await createWorker(language, 1, {
+        logger: () => undefined,
+        ...(langPath ? { langPath, cachePath: langPath, gzip: false } : {}),
+      } as never);
       let closed = false;
       return {
         async recognize(buffer: Buffer) {

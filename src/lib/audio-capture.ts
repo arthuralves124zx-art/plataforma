@@ -25,7 +25,12 @@ type Pipeline = {
   ctx: AudioContext;
   source: MediaElementAudioSourceNode;
   sink: MediaStreamAudioDestinationNode;
+  /** Nó final antes do destino: mantém volume normal (1.0). */
   listener: GainNode;
+  /** Ganho extra opcional (clareza/reforço). 1.0 = desligado. */
+  boostGain: GainNode;
+  /** Compressor/limiter para evitar clipping quando o ganho é alto. */
+  compressor: DynamicsCompressorNode;
   connected: boolean;
 };
 
@@ -37,6 +42,15 @@ export type AudioCapture = {
   /** iOS suspende o AudioContext ao trocar de app/aba; isto retoma. */
   resume: () => Promise<void>;
 };
+
+export type AudioEnhancementState = {
+  enabled: boolean;
+  /** Ganho linear aplicado (1.0 = sem reforço). */
+  gain: number;
+};
+
+export const MAX_BOOST_GAIN = 3; // 300% (~+9.5 dB), limite seguro; compressor evita picos.
+export const DEFAULT_BOOST_GAIN = 1.75;
 
 const pipelines = new WeakMap<HTMLVideoElement, Pipeline>();
 
@@ -107,22 +121,37 @@ function getPipeline(video: HTMLVideoElement): Pipeline | null {
   let source: MediaElementAudioSourceNode;
   let sink: MediaStreamAudioDestinationNode;
   let listener: GainNode;
+  let boostGain: GainNode;
+  let compressor: DynamicsCompressorNode;
   try {
     source = ctx.createMediaElementSource(video);
     sink = ctx.createMediaStreamDestination();
     listener = ctx.createGain();
+    boostGain = ctx.createGain();
+    compressor = ctx.createDynamicsCompressor();
   } catch {
     void ctx.close?.().catch(() => {});
     return null;
   }
 
-  // A partir daqui o áudio do elemento passa pelo grafo. Manter ligado ao
-  // `destination` garante que o aluno continue ouvindo a aula normalmente.
+  // Grafo: source -> boostGain -> compressor -> listener -> destination
+  // O sink de gravação (assistente) é ligado direto no source em acquireAudioCapture,
+  // preservando a transcrição fiel mesmo com reforço ligado.
   listener.gain.value = 1;
-  source.connect(listener);
+  boostGain.gain.value = 1;
+  // Limiter/compressor conservador para reduzir picos com ganho alto.
+  compressor.threshold.value = -18;
+  compressor.knee.value = 18;
+  compressor.ratio.value = 6;
+  compressor.attack.value = 0.003;
+  compressor.release.value = 0.25;
+
+  source.connect(boostGain);
+  boostGain.connect(compressor);
+  compressor.connect(listener);
   listener.connect(ctx.destination);
 
-  const pipeline: Pipeline = { ctx, source, sink, listener, connected: false };
+  const pipeline: Pipeline = { ctx, source, sink, listener, boostGain, compressor, connected: false };
   pipelines.set(video, pipeline);
   return pipeline;
 }
@@ -135,6 +164,36 @@ async function ensureRunning(ctx: AudioContext) {
   } catch {
     // Sem gesto do usuário o navegador pode recusar; o próximo play tenta de novo.
   }
+}
+
+export function clampBoostGain(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(MAX_BOOST_GAIN, Math.max(1, value));
+}
+
+/**
+ * Ativa/desativa reforço de clareza no elemento de vídeo.
+ * Requer gesto do usuário em navegadores móveis (iOS) para resumir o AudioContext.
+ * Retorna o estado aplicado ou null quando Web Audio não está disponível.
+ */
+export async function setAudioEnhancement(
+  video: HTMLVideoElement,
+  options: { enabled: boolean; gain?: number },
+): Promise<AudioEnhancementState | null> {
+  const pipeline = getPipeline(video);
+  if (!pipeline) return null;
+  await ensureRunning(pipeline.ctx);
+  const gain = options.enabled ? clampBoostGain(options.gain ?? DEFAULT_BOOST_GAIN) : 1;
+  pipeline.boostGain.gain.value = gain;
+  return { enabled: options.enabled && gain > 1, gain };
+}
+
+export async function getAudioEnhancementState(video: HTMLVideoElement | null): Promise<AudioEnhancementState> {
+  if (!video) return { enabled: false, gain: 1 };
+  const pipeline = pipelines.get(video);
+  if (!pipeline) return { enabled: false, gain: 1 };
+  const gain = pipeline.boostGain.gain.value;
+  return { enabled: gain > 1.01, gain };
 }
 
 /**
