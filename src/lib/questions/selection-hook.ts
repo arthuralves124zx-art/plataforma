@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 
 type QuestionSelectionMode = "none" | "single" | "multiple";
 
@@ -41,6 +41,7 @@ export function useQuestionSelection(options?: {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(options?.selectedIds ? new Set(options.selectedIds) : new Set());
   const [pageIds, setPageIdsState] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<QuestionSelectionMode>(options?.mode ?? "none");
+  const pageIdsRef = useRef<Set<string>>(new Set());
 
   const selectQuestion = useCallback((questionId: string) => {
     setSelectedIds((prev) => {
@@ -66,18 +67,19 @@ export function useQuestionSelection(options?: {
   }, []);
 
   const selectAll = useCallback(() => {
-    setSelectedIds(new Set(pageIds));
-  }, [pageIds]);
+    setSelectedIds(new Set(pageIdsRef.current));
+  }, [pageIdsRef]);
 
   const setPageIds = useCallback((ids: string[]) => {
     setPageIdsState(new Set(ids));
+    pageIdsRef.current = new Set(ids);
     // Mantém selecionadas apenas as que ainda existem na página
     setSelectedIds((prev) => {
-      const next = new Set([...prev].filter((id) => pageIds.has(id)));
+      const next = new Set([...prev].filter((id) => pageIdsRef.current.has(id)));
       if (next.size === prev.size) return prev;
       return next;
     });
-  }, [pageIds]);
+  }, []);
 
   const hasSelection = selectedIds.size > 0;
   const selectedCount = selectedIds.size;
