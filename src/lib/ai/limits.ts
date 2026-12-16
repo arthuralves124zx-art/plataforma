@@ -18,6 +18,8 @@ const MAX_BUCKETS = 5_000;
 
 let activeTranscripts = 0;
 
+export { minuteBuckets };
+
 export type RateLimitDecision =
   | { ok: true; minuteRemaining: number; dayRemaining: number }
   | { ok: false; scope: "minute" | "day"; retryAfterMs: number };

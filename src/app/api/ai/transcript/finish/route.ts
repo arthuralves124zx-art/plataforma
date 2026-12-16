@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { requireCsrf, requireUser } from "@/lib/auth";
 import { assertAiAssistantEnabled } from "@/lib/ai/flags";
 import { GeminiError } from "@/lib/ai/gemini";
-import { consumeRateLimit, tryAcquireTranscriptionSlot } from "@/lib/ai/limits";
+import { consumeRateLimit, minuteBuckets, tryAcquireTranscriptionSlot } from "@/lib/ai/limits";
 import { MATERIAL_PIPELINE_VERSION, type MaterialContext } from "@/lib/ai/material-schema";
 import {
   generateMaterialDelta,
@@ -137,6 +137,10 @@ export async function POST(request: NextRequest) {
 
     releaseSlot = tryAcquireTranscriptionSlot();
     if (!releaseSlot) {
+      // Reembolsa a cota de rate limit já consumida em consumeRateLimit (linha 130),
+      // pois não vamos realizar nenhum processamento.
+      const bucket = minuteBuckets.get(user.id);
+      if (bucket && bucket.count > 0) bucket.count -= 1;
       throw new ApiError(429, "Muitos processamentos em andamento. Aguarde e tente novamente.");
     }
 

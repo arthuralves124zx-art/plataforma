@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { requireCsrf, requireUser } from "@/lib/auth";
 import { assertAiAssistantEnabled } from "@/lib/ai/flags";
 import { GroqError, transcribeChunk } from "@/lib/ai/groq";
-import { consumeRateLimit, tryAcquireTranscriptionSlot } from "@/lib/ai/limits";
+import { consumeRateLimit, minuteBuckets, tryAcquireTranscriptionSlot } from "@/lib/ai/limits";
 import { chunkSchema, decodeAudioBase64 } from "@/lib/ai/schemas";
 import {
   appendTranscriptSegment,
@@ -69,6 +69,10 @@ export async function POST(request: NextRequest) {
 
     const releaseSlot = tryAcquireTranscriptionSlot();
     if (!releaseSlot) {
+      // Reembolsa a cota de rate limit já consumida em consumeRateLimit (linha 62),
+      // pois não vamos realizar nenhuma transcrição.
+      const bucket = minuteBuckets.get(user.id);
+      if (bucket && bucket.count > 0) bucket.count -= 1;
       throw new ApiError(429, "Muitas transcrições em andamento. Aguarde e tente novamente.");
     }
 
