@@ -225,6 +225,7 @@ export function AiStudyAssistant({
   const startingRef = useRef(false);
   const chunkSecRef = useRef(DEFAULT_CHUNK_SEC);
   const rateLimitedRef = useRef(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const discardRef = useRef(false);
   const stopReasonRef = useRef<StopReason>("manual");
   const sendChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -406,6 +407,7 @@ export function AiStudyAssistant({
 
   function handleUploadFailure(failure: UploadFailure) {
     if (failure.kind === "rate_limit") {
+      clearRetryTimer();
       rateLimitedRef.current = true;
       setError(RATE_LIMIT_MESSAGE);
       setStatus("partial");
@@ -413,9 +415,28 @@ export function AiStudyAssistant({
       activeRef.current = false;
       setActive(false);
       cleanupStream();
+      // Retry automático respeitando o retryAfterMs informado pelo servidor
+      const delayMs = 15_000;
+      setNotice(`Cota esgotada. Retentando automaticamente em ${Math.ceil(delayMs / 1000)}s…`);
+      retryTimerRef.current = setTimeout(() => {
+        rateLimitedRef.current = false;
+        setError("");
+        setNotice("");
+        // Reativa a sessão automaticamente se houver sessão ativa
+        if (sessionIdRef.current) {
+          void activate();
+        }
+      }, delayMs);
       return;
     }
     setError(failure.message);
+  }
+
+  function clearRetryTimer() {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
   }
 
   function startChunk(startSec: number) {
@@ -590,9 +611,18 @@ export function AiStudyAssistant({
         await refreshBundle();
       } catch (err) {
         if (err instanceof ApiRequestError && err.status === 429) {
+          clearRetryTimer();
           rateLimitedRef.current = true;
           setStatus("partial");
           setNotice(RATE_LIMIT_MESSAGE);
+          const delayMs = (err.details as { retryAfterMs?: number })?.retryAfterMs ?? 15_000;
+          setNotice(`Cota esgotada. Retentando automaticamente em ${Math.ceil(delayMs / 1000)}s…`);
+          retryTimerRef.current = setTimeout(() => {
+            rateLimitedRef.current = false;
+            setError("");
+            setNotice("");
+            void activate();
+          }, delayMs);
         } else {
           setStatus("partial");
           setError(err instanceof Error ? err.message : "Não foi possível gerar o material agora.");
@@ -894,6 +924,7 @@ export function AiStudyAssistant({
 
     return () => {
       window.clearInterval(timer);
+      clearRetryTimer();
       video.removeEventListener("play", onPlay);
       video.removeEventListener("pause", onPause);
       video.removeEventListener("seeked", onSeeked);
@@ -906,6 +937,7 @@ export function AiStudyAssistant({
 
   useEffect(() => {
     return () => {
+      clearRetryTimer();
       if (activeRef.current) {
         unloadRef.current = true;
         stopRecorderRef.current("abandon", false);
